@@ -2,7 +2,7 @@
 // All lengths are millimetres. The placed model sits on z = 0, centred on the origin in x/y.
 import { parseMeshFile, writeSTL, write3MF, writeZip, MoldError } from './meshio.js';
 import { weldMesh, edgeStats, fixWinding, fillHoles, dropNegativeShells, bboxOf } from './weld.js';
-import { TriBVH, distanceGrid, isoSurface, autoSpacing } from './voxel.js';
+import { TriBVH, distanceGrid, isoSurface, autoSpacing, fixSides } from './voxel.js';
 import { DEFAULT_PARAMS } from './params.js';
 
 export { DEFAULT_PARAMS };
@@ -712,6 +712,12 @@ export function createKernel(wasm) {
     const gb = bounds || { min: bb.min.map((v) => v - pad), max: bb.max.map((v) => v + pad) };
     const bvh = new TriBVH(arr.vp, arr.tv, { signed: true });
     const grid = distanceGrid(bvh, gb, h, { signed: true, levels, onProgress: (f) => progress && progress(stage, f * 0.8) });
+    // Signs are checked against the solid itself, which does not depend on the pseudo-normals.
+    const exact = (pts) => {
+      const wn = m.windingNumber(pts);
+      return pts.map((p, i) => { const d = Math.sqrt(bvh.closest(p[0], p[1], p[2], Infinity)); return wn[i] !== 0 ? -d : d; });
+    };
+    for (const lv of levels) fixSides(grid, lv, exact);
     const surface = (g, lv) => {
       const iso = isoSurface(g, lv);
       return manifoldFromArrays(iso.positions, dropNegativeShells(iso.positions, iso.indices));
@@ -1287,6 +1293,15 @@ export function createKernel(wasm) {
       parts.unshift(partRecord(jn.translate([0, 0, 0]), 'A', 'jacket', nrm, { pull: nrm.map((v) => -v) }));
       let silicone = s.t(O.subtract(master));
       for (const blade of blades) silicone = s.t(silicone.subtract(blade));
+      // Pockets that the pour cannot reach (recessed lettering under the model, for example)
+      // are not silicone: only the skin itself counts.
+      const lumps = silicone.decompose();
+      lumps.forEach((c) => s.t(c));
+      if (lumps.length > 1) {
+        const total = silicone.volume();
+        const real = lumps.filter((c) => c.volume() >= total * 0.01);
+        if (real.length && real.length < lumps.length) silicone = real.length === 1 ? real[0] : s.t(Manifold.union(real));
+      }
       const bodies = [partRecord(silicone.translate([0, 0, 0]), 'S', 'cast', up, { pull: [0, 0, 0] })];
       if (neckOn) warnings.push({ code: 'neck_added', d: neckR * 2 });
       return { parts, bodies, warnings, undercut: null, seam: { axis: axisName, pos: seam } };

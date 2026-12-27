@@ -285,3 +285,32 @@ test('the pouring channel moves off a narrow tip and the tip gets a vent', async
     assert.ok(codes(r0).includes('narrow_sprue') && !codes(r0).includes('sprue_moved'), `${axis}: stays without vents (${codes(r0)})`);
   }
 });
+
+test('wrong signs in the distance grid are repaired before the surface is built', async () => {
+  const { distanceGrid, isoSurface, fixSides, TriBVH } = await import('../src/core/voxel.js');
+  const ball = Manifold.sphere(10, 48);
+  const g = ball.getMesh();
+  const vp = new Float32Array(g.vertProperties), tv = new Uint32Array(g.triVerts);
+  const bvh = new TriBVH(vp, tv, { signed: true });
+  const level = 4, h = 1;
+  const grid = distanceGrid(bvh, { min: [-17, -17, -17], max: [17, 17, 17] }, h, { signed: true, levels: [level] });
+  const at = (i, j, k) => i + grid.nx * (j + grid.ny * k);
+  // Damage: a far sample and a lump of samples next to it change sign, one of them on the border.
+  const hurt = [at(0, 5, 5), at(1, 5, 5), at(2, 5, 5), at(2, 6, 5), at(grid.nx - 3, grid.ny - 4, grid.nz - 5)];
+  for (const q of hurt) grid.values[q] = -Math.abs(grid.values[q]);
+  const closed = (gr) => {
+    const iso = isoSurface(gr, level);
+    try { const m = new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: iso.positions, triVerts: iso.indices })); return m.decompose().length; } catch (e) { return 0; }
+  };
+  assert.notEqual(closed(grid), 1, 'the damaged grid gives an open surface or stray blobs (control)');
+  const exact = (pts) => {
+    const wn = ball.windingNumber(pts);
+    return pts.map((p, i) => { const d = Math.sqrt(bvh.closest(p[0], p[1], p[2], Infinity)); return wn[i] !== 0 ? -d : d; });
+  };
+  const fixed = fixSides(grid, level, exact);
+  assert.equal(fixed, hurt.length, 'every damaged sample is put back');
+  assert.equal(closed(grid), 1, 'one closed surface');
+  const iso = isoSurface(grid, level);
+  const vol = new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: iso.positions, triVerts: iso.indices })).volume();
+  assert.ok(Math.abs(vol - 4 / 3 * Math.PI * 14 ** 3) / vol < 0.02, `offset ball volume ${vol.toFixed(0)}`);
+});

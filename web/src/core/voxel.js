@@ -96,6 +96,71 @@ export function distanceGrid(bvh, bounds, h, opt) {
   return { nx, ny, nz, h, origin: [ox, oy, oz], values };
 }
 
+/**
+ * Repairs samples that lie on the wrong side of `level`.
+ *
+ * The distance to a surface changes by at most the grid spacing between two neighbouring
+ * samples. Neighbours on opposite sides of the level must therefore both be within one spacing
+ * of it; a pair that is not has a sample with a wrong sign. That happens on repaired meshes,
+ * where pseudo-normals fail on folded or degenerate patches, and one wrong sample far outside
+ * is enough to leave a stray blob or to open the surface at the border of the grid.
+ * Every suspect sample is computed again with an independent inside test; where that changes
+ * its side, its neighbours are checked in turn.
+ *
+ * @param {{nx:number, ny:number, nz:number, h:number, origin:number[], values:Float32Array}} grid
+ * @param {number} level
+ * @param {(points:number[][]) => number[]} exact signed distance (negative inside) of each point
+ * @returns {number} number of samples that changed sides
+ */
+export function fixSides(grid, level, exact) {
+  const { nx, ny, nz, h, origin, values } = grid;
+  const nxy = nx * ny;
+  const lim = h * 1.02;
+  const queued = new Uint8Array(nxy * nz);
+  let queue = [];
+  const push = (q) => { if (!queued[q]) { queued[q] = 1; queue.push(q); } };
+  const suspect = (a, b) => {
+    const wa = values[a] - level, wb = values[b] - level;
+    return (wa < 0) !== (wb < 0) && Math.abs(wa) + Math.abs(wb) > lim;
+  };
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) {
+      const row = nx * j + nxy * k;
+      const edge = j === 0 || k === 0 || j === ny - 1 || k === nz - 1;
+      for (let i = 0; i < nx; i++) {
+        const q = row + i;
+        if (i + 1 < nx && suspect(q, q + 1)) { push(q); push(q + 1); }
+        if (j + 1 < ny && suspect(q, q + nx)) { push(q); push(q + nx); }
+        if (k + 1 < nz && suspect(q, q + nxy)) { push(q); push(q + nxy); }
+        // The grid is padded beyond the surface: nothing on its border is inside.
+        if ((edge || i === 0 || i === nx - 1) && values[q] < level) push(q);
+      }
+    }
+  }
+  let fixed = 0;
+  while (queue.length) {
+    const batch = queue;
+    queue = [];
+    const pts = batch.map((q) => [origin[0] + (q % nx) * h, origin[1] + (Math.floor(q / nx) % ny) * h, origin[2] + Math.floor(q / nxy) * h]);
+    const vals = exact(pts);
+    for (let t = 0; t < batch.length; t++) {
+      const q = batch[t];
+      const changed = (values[q] < level) !== (vals[t] < level);
+      values[q] = vals[t];
+      if (!changed) continue;
+      fixed++;
+      const i = q % nx, j = Math.floor(q / nx) % ny, k = Math.floor(q / nxy);
+      if (i > 0 && suspect(q, q - 1)) push(q - 1);
+      if (i + 1 < nx && suspect(q, q + 1)) push(q + 1);
+      if (j > 0 && suspect(q, q - nx)) push(q - nx);
+      if (j + 1 < ny && suspect(q, q + nx)) push(q + nx);
+      if (k > 0 && suspect(q, q - nxy)) push(q - nxy);
+      if (k + 1 < nz && suspect(q, q + nxy)) push(q + nxy);
+    }
+  }
+  return fixed;
+}
+
 // Kuhn decomposition: six tetrahedra around the main diagonal 0-7 of each cell.
 // Corner c has offsets (c & 1, (c >> 1) & 1, (c >> 2) & 1).
 const TETS = [
@@ -139,18 +204,26 @@ export function isoSurface(grid, level) {
     cache.set(key, v);
     return v;
   };
-  const emit = (a, b, c, rx, ry, rz) => {
-    // Orient so the normal points along the reference direction (towards outside).
-    const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
-    const ux = pos[b * 3] - ax, uy = pos[b * 3 + 1] - ay, uz = pos[b * 3 + 2] - az;
-    const vx = pos[c * 3] - ax, vy = pos[c * 3 + 1] - ay, vz = pos[c * 3 + 2] - az;
-    const dot = (uy * vz - uz * vy) * rx + (uz * vx - ux * vz) * ry + (ux * vy - uy * vx) * rz;
+  const cxo = (c) => c & 1, cyo = (c) => (c >> 1) & 1, czo = (c) => (c >> 2) & 1;
+  /**
+   * Whether the triangle through the edges (a0,b0), (a1,b1), (a2,b2) faces the reference
+   * direction (towards outside). The winding of a triangle does not depend on where along its
+   * edges the vertices sit, so it is decided on the edge midpoints, in exact small integers.
+   * Deciding it on the interpolated positions flips thin triangles of strongly warped quads,
+   * which leaves the surface with inconsistent orientation.
+   */
+  const faces = (a0, b0, a1, b1, a2, b2, rx, ry, rz) => {
+    const x0 = cxo(a0) + cxo(b0), y0 = cyo(a0) + cyo(b0), z0 = czo(a0) + czo(b0);
+    const ux = cxo(a1) + cxo(b1) - x0, uy = cyo(a1) + cyo(b1) - y0, uz = czo(a1) + czo(b1) - z0;
+    const vx = cxo(a2) + cxo(b2) - x0, vy = cyo(a2) + cyo(b2) - y0, vz = czo(a2) + czo(b2) - z0;
+    return (uy * vz - uz * vy) * rx + (uz * vx - ux * vz) * ry + (ux * vy - uy * vx) * rz >= 0;
+  };
+  const emit = (a, b, c, keep) => {
     if (nt === icap) { icap *= 2; const g = new Uint32Array(icap * 3); g.set(idx); idx = g; }
     idx[nt * 3] = a;
-    if (dot >= 0) { idx[nt * 3 + 1] = b; idx[nt * 3 + 2] = c; } else { idx[nt * 3 + 1] = c; idx[nt * 3 + 2] = b; }
+    if (keep) { idx[nt * 3 + 1] = b; idx[nt * 3 + 2] = c; } else { idx[nt * 3 + 1] = c; idx[nt * 3 + 2] = b; }
     nt++;
   };
-  const cxo = (c) => c & 1, cyo = (c) => (c >> 1) & 1, czo = (c) => (c >> 2) & 1;
 
   for (let k = 0; k < nz - 1; k++) {
     for (let j = 0; j < ny - 1; j++) {
@@ -182,13 +255,13 @@ export function isoSurface(grid, level) {
             const rx = cxo(q1) + cxo(q2) + cxo(q3) - 3 * cxo(p);
             const ry = cyo(q1) + cyo(q2) + cyo(q3) - 3 * cyo(p);
             const rz = czo(q1) + czo(q2) + czo(q3) - 3 * czo(p);
-            emit(vertexOn(base, i, j, k, p, q1), vertexOn(base, i, j, k, p, q2), vertexOn(base, i, j, k, p, q3), rx, ry, rz);
+            emit(vertexOn(base, i, j, k, p, q1), vertexOn(base, i, j, k, p, q2), vertexOn(base, i, j, k, p, q3), faces(p, q1, p, q2, p, q3, rx, ry, rz));
           } else if (nin === 3) {
             const p = tv[3], q1 = tv[0], q2 = tv[1], q3 = tv[2];
             const rx = 3 * cxo(p) - cxo(q1) - cxo(q2) - cxo(q3);
             const ry = 3 * cyo(p) - cyo(q1) - cyo(q2) - cyo(q3);
             const rz = 3 * czo(p) - czo(q1) - czo(q2) - czo(q3);
-            emit(vertexOn(base, i, j, k, p, q1), vertexOn(base, i, j, k, p, q2), vertexOn(base, i, j, k, p, q3), rx, ry, rz);
+            emit(vertexOn(base, i, j, k, p, q1), vertexOn(base, i, j, k, p, q2), vertexOn(base, i, j, k, p, q3), faces(p, q1, p, q2, p, q3, rx, ry, rz));
           } else {
             const p0 = tv[0], p1 = tv[1], q0 = tv[3], q1 = tv[2];
             const rx = cxo(q0) + cxo(q1) - cxo(p0) - cxo(p1);
@@ -196,8 +269,10 @@ export function isoSurface(grid, level) {
             const rz = czo(q0) + czo(q1) - czo(p0) - czo(p1);
             const v00 = vertexOn(base, i, j, k, p0, q0), v01 = vertexOn(base, i, j, k, p0, q1);
             const v11 = vertexOn(base, i, j, k, p1, q1), v10 = vertexOn(base, i, j, k, p1, q0);
-            emit(v00, v01, v11, rx, ry, rz);
-            emit(v00, v11, v10, rx, ry, rz);
+            // Both halves of the quad share the winding of the loop v00, v01, v11, v10.
+            const keep = faces(p0, q0, p0, q1, p1, q1, rx, ry, rz);
+            emit(v00, v01, v11, keep);
+            emit(v00, v11, v10, keep);
           }
         }
       }
