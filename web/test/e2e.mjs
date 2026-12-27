@@ -189,6 +189,31 @@ try {
   await page.tap('#menu button:has-text("Deutsch")');
   step('language switch');
 
+  // --- a fatal engine error must not cost the session: the model is put back on the next command
+  const trap = await page.evaluate(() => window.__mold.call('selftestTrap', {}).then(() => null, (e) => e));
+  assert.equal(trap.code, 'engine');
+  assert.equal(trap.fatal, true);
+  await page.evaluate(() => { window.__mold.S.result = null; window.__mold.runGenerate(); });
+  await waitResult();
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.length, err: window.__mold.S.genError, size: window.__mold.S.model.size }));
+  assert.equal(info.parts, 2);
+  assert.equal(info.err, null);
+  step('engine restart: model restored, mold recomputed');
+
+  // --- the last model is offered again after a restart, placed as it was left
+  await page.evaluate(() => { const m = window.__mold; m.S.result = null; m.S.scalePct = 150; m.S.rot = [1, 0, 0, 0, 0, -1, 0, 1, 0]; return m.applyPlacement(); });
+  await waitResult();
+  await page.waitForTimeout(400);
+  await page.reload();
+  await page.waitForSelector('#welcome-recent');
+  await shot('13b-welcome-recent');
+  await page.tap('#welcome-recent');
+  await page.waitForFunction(() => window.__mold.S.model && window.__mold.S.fileName === 'torus.stl');
+  await waitResult();
+  info = await page.evaluate(() => ({ size: window.__mold.S.model.size, parts: window.__mold.S.result.parts.length }));
+  assert.ok(Math.abs(info.size[2] - 78) < 0.5 && Math.abs(info.size[1] - 18) < 0.5, 'restored upright and scaled to 150 %: ' + info.size);
+  step('last model restored after reload: ' + info.size.map((v) => v.toFixed(1)).join(' x '));
+
   assert.deepEqual(errors, [], 'no console errors');
 
   // --- Android bridge contract: chunked save must reassemble byte-exactly

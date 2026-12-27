@@ -46,12 +46,22 @@ self.onmessage = async (ev) => {
       case 'suggestSeam': result = kernel.suggestSeam(); break;
       case 'layFlat': result = kernel.layFlat(); break;
       case 'export': result = kernel.exportParts(args); break;
+      case 'selftestTrap': throw new WebAssembly.RuntimeError('unreachable (self test)'); // exercises the recovery path
       default: throw new MoldError('unknown_command', cmd);
     }
     const tr = [...new Set(transferables(result))];
     self.postMessage({ id, ok: true, result }, tr);
   } catch (e) {
-    const code = e instanceof MoldError ? e.code : (e && e.code ? 'geometry_' + e.code : 'internal');
-    self.postMessage({ id, ok: false, error: { code, detail: e && e.detail, message: String(e && e.message || e) } });
+    const message = String((e && e.message) || e);
+    let code, fatal = false;
+    if (e instanceof MoldError) code = e.code;
+    else if (e instanceof RangeError || /allocation failed|out of memory|invalid array length/i.test(message)) code = 'memory';
+    else if ((typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) || typeof e === 'number' || /abort|unreachable|out of bounds|bad_alloc/i.test(message)) {
+      // The engine itself gave up (usually: out of memory). Its state is unknown, so the next
+      // command starts with a fresh one; the page loads the model again.
+      code = 'engine'; fatal = true;
+      kernel = null; ready = null;
+    } else code = e && e.code ? 'geometry_' + e.code : 'internal';
+    self.postMessage({ id, ok: false, error: { code, fatal, detail: e && e.detail, message } });
   }
 };

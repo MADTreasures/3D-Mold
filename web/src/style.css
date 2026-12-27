@@ -155,3 +155,6 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
   #app.collapsed #panel { display: block; }
   #app.nosheet { --side-w: 0px; }
 }
+
+.btn.recent { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-top: 10px; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); }
+.btn.recent b { color: var(--text, #e8edf2); font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

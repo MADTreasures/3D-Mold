@@ -3,6 +3,7 @@ import { Viewer } from './viewer.js';
 import { t, num, initLang, setLang, getLang } from './i18n.js';
 import { saveFile, onNativeImport, setBackHandler, haptic, keepScreenOn, appInfo, isNative } from './native.js';
 import { DEFAULT_PARAMS } from './core/params.js';
+import { rememberModel, lastModel, forgetModel } from './store.js';
 
 const APP_VERSION = '1.0.0';
 const $ = (id) => document.getElementById(id);
@@ -57,7 +58,8 @@ const S = {
   seamChosen: false, needFit: true,
 };
 function persist() {
-  try { localStorage.setItem(LS_KEY, JSON.stringify({ params: S.params, bed: S.bed, format: S.exp.format, printOrient: S.exp.printOrient, dens: S.dens, mix: S.mix })); } catch (e) { /* private mode */ }
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ params: S.params, bed: S.bed, format: S.exp.format, printOrient: S.exp.printOrient, dens: S.dens, mix: S.mix,
+    place: { name: S.fileName, unit: S.unit, scalePct: S.scalePct, rot: S.rot, seamChosen: S.seamChosen } })); } catch (e) { /* private mode */ }
 }
 
 // ------------------------------------------------------------------ worker
@@ -70,18 +72,43 @@ worker.onmessage = (e) => {
   if (!c) return;
   if (m.progress) { if (c.onProgress) c.onProgress(m.progress); return; }
   calls.delete(m.id);
-  if (m.ok) c.resolve(m.result); else c.reject(m.error);
+  if (m.ok) c.resolve(m.result); else { if (m.error && m.error.fatal) engineLost = true; c.reject(m.error); }
 };
 worker.onerror = (e) => {
-  for (const c of calls.values()) c.reject({ code: 'internal', message: e.message || 'worker' });
+  engineLost = true;
+  for (const c of calls.values()) c.reject({ code: 'engine', fatal: true, message: e.message || 'worker' });
   calls.clear();
 };
-function call(cmd, args, transfer = [], onProgress) {
+// After a fatal engine error the worker starts over with an empty engine. The model is put
+// back before the next command, so one failed computation does not cost the whole session.
+let engineLost = false;
+function rawCall(cmd, args, transfer = [], onProgress) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
     calls.set(id, { resolve, reject, onProgress });
     worker.postMessage({ id, cmd, args }, transfer);
   });
+}
+async function call(cmd, args, transfer = [], onProgress) {
+  if (cmd === 'loadFile' || cmd === 'loadDemo') {
+    const r = await rawCall(cmd, args, transfer, onProgress);
+    engineLost = false;
+    return r;
+  }
+  if (engineLost && cmd !== 'init' && S.model) {
+    const src = S.source;
+    try {
+      if (!src) throw { code: 'engine', fatal: true };
+      if (src.demo) await rawCall('loadDemo', { kind: src.demo, name: src.name });
+      else { const buffer = await src.blob.arrayBuffer(); await rawCall('loadFile', { buffer, name: src.name }, [buffer]); }
+      engineLost = false;
+      if (cmd !== 'place') await rawCall('place', { matrix: S.rot, scale: UNITS[S.unit] * S.scalePct / 100 });
+    } catch (err) {
+      backToWelcome();
+      throw err && err.code ? err : { code: 'engine', fatal: true };
+    }
+  }
+  return rawCall(cmd, args, transfer, onProgress);
 }
 
 // ------------------------------------------------------------------ status / toasts
@@ -108,7 +135,15 @@ function errorText(err) {
 function toastError(err) { haptic('error'); toast(errorText(err), 'err', 6000); }
 
 // ------------------------------------------------------------------ viewer
-const viewer = new Viewer($('view'));
+let viewer;
+try {
+  viewer = new Viewer($('view'));
+} catch (err) {
+  // No WebGL on this device: molds can still be computed and exported, just not shown.
+  const hidden = new Set();
+  viewer = new Proxy({ hidden, isHidden: (k) => hidden.has(k) }, { get: (o, k) => (k in o ? o[k] : () => {}) });
+  setTimeout(() => toast(t('no_webgl'), 'err', 9000), 300);
+}
 viewer.setBed(S.bed);
 function relayout() {
   viewer.resize();
@@ -123,24 +158,46 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', rela
 new ResizeObserver(relayout).observe($('view'));
 
 // ------------------------------------------------------------------ model loading
-async function loadBuffer(buffer, name) {
-  if (buffer.byteLength > 700 * 1024 * 1024) { toastError({ code: 'too_large' }); return; }
+/** Loads a model file. `source` is kept so the model can be restored (engine restart, next app start). */
+async function loadBlob(blob, name, opt = {}) {
+  if (blob.size > 700 * 1024 * 1024) { toastError({ code: 'too_large' }); return; }
   begin(t('loading'));
   try {
+    const buffer = await blob.arrayBuffer();
     const st = await call('loadFile', { buffer, name }, [buffer], (p) => setStatus(t('loading') + ' · ' + t('stage_' + p.stage), p.f));
-    onModelLoaded(st, name);
-  } catch (err) { toastError(err); } finally { end(); }
+    S.source = { blob, name };
+    const pl = opt.restored ? loadSettings().place : null;
+    onModelLoaded(st, name, pl && pl.name === name ? pl : null);
+    if (!opt.restored) rememberModel(name, blob).then(() => { S.last = null; });
+  } catch (err) {
+    toastError(err);
+    if (opt.restored) { forgetModel(); S.last = null; renderWelcome(); }
+    if (err && err.fatal) backToWelcome();
+  } finally { end(); }
 }
+function loadBuffer(buffer, name) { return loadBlob(new Blob([buffer]), name); }
 async function loadDemo(kind) {
   begin(t('loading'));
   try {
     const st = await call('loadDemo', { kind, name: t('demo_' + kind) });
+    S.source = { demo: kind, name: t('demo_' + kind) };
     onModelLoaded(st, t('demo_' + kind));
   } catch (err) { toastError(err); } finally { end(); }
 }
-function onModelLoaded(st, name) {
+function backToWelcome() {
+  S.model = null; S.result = null; S.genError = null; S.source = null;
+  viewer.setResult(null); viewer.setModel(null);
+  $('welcome').hidden = false; $('sheet').hidden = true; $('viewtools').hidden = true; $('viewtop').hidden = true;
+  $('app').classList.add('nosheet');
+  lastModel().then((l) => { S.last = l; renderWelcome(); });
+  renderAll();
+}
+function onModelLoaded(st, name, pl) {
   S.model = st; S.fileName = name; S.result = null; S.genError = null;
   S.unit = 'mm'; S.scalePct = 100; S.rot = I3.slice(); S.seamChosen = false; S.needFit = true;
+  // A model restored from the last session comes back the way it was left.
+  const restore = pl && UNITS[pl.unit] && Array.isArray(pl.rot) && pl.rot.length === 9 && pl.rot.every(Number.isFinite);
+  if (restore) { S.unit = pl.unit; S.scalePct = clamp(+pl.scalePct || 100, 1, 10000); S.rot = pl.rot.slice(); S.seamChosen = !!pl.seamChosen; }
   S.view.explode = 0; $('explode').value = 0; viewer.setExplode(0);
   viewer.hidden.clear();
   viewer.setResult(null);
@@ -154,7 +211,7 @@ function onModelLoaded(st, name) {
   relayout();
   renderAll();
   haptic('success');
-  autoSeam(true).then(() => scheduleGenerate(0));
+  if (restore) applyPlacement(); else autoSeam(true).then(() => scheduleGenerate(0));
 }
 async function applyPlacement() {
   if (!S.model) return;
@@ -595,6 +652,8 @@ function renderWelcome() {
       h('li', null, h('b', null, '2'), t('welcome_2')),
       h('li', null, h('b', null, '3'), t('welcome_3'))),
     h('button', { class: 'btn primary big', id: 'welcome-open', type: 'button', onclick: pickFile }, t('open'), h('span', { style: 'font-weight:500;opacity:.75' }, '· ' + t('open_hint'))),
+    S.last ? h('button', { class: 'btn big recent', id: 'welcome-recent', type: 'button', onclick: () => loadBlob(S.last.blob, S.last.name, { restored: true }) },
+      h('span', null, t('recent')), h('b', null, S.last.name)) : null,
     h('div', { class: 'demo-row' }, ...['pawn', 'heart', 'gem'].map((k) => h('button', { class: 'btn', type: 'button', 'data-demo': k, onclick: () => loadDemo(k) }, t('demo_' + k)))),
     h('p', { class: 'note' }, t('welcome_note'))));
 }
@@ -671,7 +730,7 @@ $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog')) $('
 $('file').addEventListener('change', async () => {
   const f = $('file').files && $('file').files[0];
   if (!f) return;
-  try { loadBuffer(await f.arrayBuffer(), f.name); } catch (err) { toastError({ code: 'too_large' }); }
+  loadBlob(f, f.name);
 });
 $('explode').addEventListener('input', () => { S.view.explode = $('explode').value / 100; viewer.setExplode(S.view.explode); viewer.fit(); });
 $('btn-section').addEventListener('click', () => { S.view.section = !S.view.section; viewer.setSection(S.view.section); $('btn-section').classList.toggle('on', S.view.section); });
@@ -683,14 +742,14 @@ window.addEventListener('dragover', (e) => { e.preventDefault(); });
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) loadBuffer(await f.arrayBuffer(), f.name);
+  if (f) loadBlob(f, f.name);
 });
 
 onNativeImport(async (imp) => {
   try {
     const res = await fetch(imp.url);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    loadBuffer(await res.arrayBuffer(), imp.name || 'model.stl');
+    loadBlob(await res.blob(), imp.name || 'model.stl');
   } catch (err) { toastError({ code: 'internal', message: String(err) }); }
 });
 setBackHandler(() => {
@@ -699,8 +758,11 @@ setBackHandler(() => {
   return false;
 });
 
+// Offer the model from the last session again.
+lastModel().then((l) => { if (l && !S.model) { S.last = l; renderWelcome(); } });
+
 // Warm up the geometry engine so the first model loads without delay.
 call('init', {}).catch((err) => toastError(err));
 
 // Test hook (used by the automated end-to-end tests).
-window.__mold = { S, viewer, call, loadBuffer, loadDemo, runGenerate, version: APP_VERSION };
+window.__mold = { S, viewer, call, loadBuffer, loadBlob, loadDemo, runGenerate, applyPlacement, version: APP_VERSION };
