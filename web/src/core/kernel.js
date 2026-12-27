@@ -294,10 +294,12 @@ export function createKernel(wasm) {
    */
   function visibility(axisName) {
     if (visCache[axisName]) return visCache[axisName];
+    return (visCache[axisName] = visibilityOf(modelArrays, model.boundingBox(), axisName));
+  }
+  function visibilityOf(arrays, bb, axisName) {
     const ax = AX[axisName];
     const ua = (ax + 1) % 3, va = (ax + 2) % 3;
-    const { vp, tv } = modelArrays;
-    const bb = model.boundingBox();
+    const { vp, tv } = arrays;
     const G = 320;
     const su = bb.max[ua] - bb.min[ua], sv = bb.max[va] - bb.min[va];
     const cell = Math.max(su, sv) / G || 1;
@@ -358,7 +360,7 @@ export function createKernel(wasm) {
       if (na > 0) vis[t] = cw[t] >= zmax[k] - tol ? 1 : 4;
       else vis[t] = cw[t] <= zmin[k] + tol ? 2 : 8;
     }
-    return (visCache[axisName] = { ax, vis, area, cw, cen, nrm, tlo, tmid, thi, areaAll, min: bb.min[ax], max: bb.max[ax] });
+    return { ax, vis, area, cw, cen, nrm, tlo, tmid, thi, areaAll, min: bb.min[ax], max: bb.max[ax] };
   }
 
   /**
@@ -600,6 +602,57 @@ export function createKernel(wasm) {
     return out;
   }
 
+  /** Point of a cross-section that lies deepest inside it (largest clearance to the outline). */
+  function innerPoint(s, cs) {
+    const polys = cs.toPolygons();
+    if (!polys.length) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const poly of polys) for (const p of poly) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    let lo = 0, hi = Math.min(x1 - x0, y1 - y0) / 2, best = polys;
+    for (let i = 0; i < 12 && hi - lo > 0.02; i++) {
+      const mid = (lo + hi) / 2;
+      const e = s.t(cs.offset(-mid, 'Round')).toPolygons();
+      if (e.length) { lo = mid; best = e; } else hi = mid;
+    }
+    let pick = best[0], pa = -1;
+    for (const poly of best) {
+      let a = 0;
+      for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length]; a += p[0] * q[1] - q[0] * p[1]; }
+      if (Math.abs(a) > pa) { pa = Math.abs(a); pick = poly; }
+    }
+    let sx = 0, sy = 0;
+    for (const p of pick) { sx += p[0]; sy += p[1]; }
+    return { x: sx / pick.length, y: sy / pick.length, clearance: lo };
+  }
+  /** x-intervals in which the outline `polys` is cut by the horizontal line y. */
+  function chordsAt(polys, y) {
+    const xs = [];
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        if ((a[1] <= y) !== (b[1] <= y)) xs.push(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
+      }
+    }
+    xs.sort((p, q) => p - q);
+    const out = [];
+    for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+    return out;
+  }
+  /** Highest point of the outline on the vertical line x, or -Infinity. */
+  function highestAt(polys, x) {
+    let best = -Infinity;
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) {
+          const y = a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+          if (y > best) best = y;
+        }
+      }
+    }
+    return best;
+  }
+
   function pickSpaced(cands, taken, minDist, count, dist) {
     const out = [];
     for (const c of cands) {
@@ -628,7 +681,27 @@ export function createKernel(wasm) {
     return [s.t(mirror(pin)), s.t(mirror(socket))];
   }
 
-  function offsetSurfaces(m, levels, quality, bounds, progress, stage) {
+  /** Running minimum of a distance grid along one axis: once inside, everything behind is inside too. */
+  function sweptGrid(grid, ax, forward) {
+    const { nx, ny, nz } = grid;
+    const out = new Float32Array(grid.values);
+    const n = [nx, ny, nz], stride = [1, nx, nx * ny];
+    const u = (ax + 1) % 3, v = (ax + 2) % 3;
+    for (let b = 0; b < n[v]; b++) {
+      for (let a = 0; a < n[u]; a++) {
+        const base = a * stride[u] + b * stride[v];
+        let m = Infinity;
+        // The last layer keeps its own (outside) value, so that the surface stays closed.
+        for (let i = 0; i < n[ax] - 1; i++) {
+          const q = base + (forward ? i : n[ax] - 1 - i) * stride[ax];
+          if (out[q] < m) m = out[q]; else out[q] = m;
+        }
+      }
+    }
+    return { ...grid, values: out };
+  }
+
+  function offsetSurfaces(m, levels, quality, bounds, progress, stage, sweep) {
     // Signed distance grid of a valid solid; returns one Manifold per iso level.
     const arr = arraysOf(m);
     const bb = m.boundingBox();
@@ -639,11 +712,23 @@ export function createKernel(wasm) {
     const gb = bounds || { min: bb.min.map((v) => v - pad), max: bb.max.map((v) => v + pad) };
     const bvh = new TriBVH(arr.vp, arr.tv, { signed: true });
     const grid = distanceGrid(bvh, gb, h, { signed: true, levels, onProgress: (f) => progress && progress(stage, f * 0.8) });
+    const surface = (g, lv) => {
+      const iso = isoSurface(g, lv);
+      return manifoldFromArrays(iso.positions, dropNegativeShells(iso.positions, iso.indices));
+    };
     return levels.map((lv, i) => {
-      const iso = isoSurface(grid, lv);
-      const idx = dropNegativeShells(iso.positions, iso.indices);
+      let out;
+      if (sweep) {
+        // Two half shells that each only widen towards the seam: a rigid jacket around them
+        // slides off sideways without gripping (undercuts are filled with the soft material).
+        const nrm = [0, 0, 0]; nrm[sweep.ax] = 1;
+        const a = surface(sweptGrid(grid, sweep.ax, true), lv), b = surface(sweptGrid(grid, sweep.ax, false), lv);
+        const ta = a.trimByPlane(nrm.map((v) => -v), -sweep.pos), tb = b.trimByPlane(nrm, sweep.pos);
+        out = ta.add(tb);
+        del(a); del(b); del(ta); del(tb);
+      } else out = surface(grid, lv);
       progress && progress(stage, 0.8 + 0.2 * (i + 1) / levels.length);
-      return manifoldFromArrays(iso.positions, idx);
+      return out;
     });
   }
 
@@ -693,9 +778,26 @@ export function createKernel(wasm) {
       solids = comps.slice(0, 12);
     }
     const manual = P.pourMode === 'manual';
+    const rigid = P.make !== 'silicone';
+    const full = Math.PI * r0 * r0;
+    const ventGap = Math.max(P.ventD * 4, 6);
     let missed = 0;
     if (!vertical) {
+      const disc = (x, y, r) => s.t(s.t(CrossSection.circle(r, circSeg(r))).translate([x, y]));
+      /** Straight channel above p that stays inside the vertical shadow of the model. */
+      const shadowRod = (solid, p, r, depth, wantArea, maxDepth) => {
+        let best = null, bz = 0;
+        for (let d = depth; ; d = Math.min(maxDepth, d * 1.6)) {
+          const f = s.t(s.t(solid.slice(p[2] - d)).intersect(disc(p[0], p[1], r)));
+          const a = f.area();
+          if (a > 0.05) { best = f; bz = p[2] - d; }
+          if (a >= wantArea || d >= maxDepth) break;
+        }
+        return best ? s.t(s.t(Manifold.extrude(best, hi[2] + 0.01 - bz)).translate([0, 0, bz])) : null;
+      };
+      if (rigid) warnings.push({ code: 'rigid_sprue' });
       solids.forEach((body, bi) => {
+        const bbB = body.boundingBox();
         let tp;
         if (bi === 0 && manual) {
           const x = bb.min[0] + clamp(P.pourU, 0, 1) * (bb.max[0] - bb.min[0]);
@@ -704,15 +806,54 @@ export function createKernel(wasm) {
           if (hits && hits.length) tp = [x, y, Math.max(...hits.map((h) => h.position[2]))];
           else warnings.push({ code: 'pour_off_model' });
         }
-        if (!tp) tp = topPointOf(solids.length === 1 ? arr : arraysOf(body), 2);
         const embed = Math.min(1.2, hz * 0.2);
-        cuts.push(channel(s, 'z', tp[0], tp[1], tp[2] - embed, hi[2], r0, r0 + (hi[2] - tp[2]) * 0.06, funnelR));
-        taken.push({ p: tp, r: Math.max(funnelR, r0) });
+        // Opening into the cavity: what the model offers under the channel.
+        const footAt = (p) => s.t(s.t(body.slice(p[2] - embed)).intersect(disc(p[0], p[1], r0)));
+        if (!tp) {
+          // The channel lands in the middle of the highest area, not on its edge.
+          const hB = bbB.max[2] - bbB.min[2];
+          const ip = innerPoint(s, s.t(body.slice(bbB.max[2] - Math.min(0.4, hB * 0.06))));
+          tp = ip ? [ip.x, ip.y, bbB.max[2]] : topPointOf(solids.length === 1 ? arr : arraysOf(body), 2);
+          // A tip leaves only a narrow opening. Where a broad area lies a little lower, the
+          // channel goes there and the tip is vented instead.
+          if (P.ventCount > 0 && P.ventD > 0 && footAt(tp).area() < full * 0.35) {
+            const apart = (rigid ? r0 : Math.max(funnelR, r0)) + ventGap * 0.5 + 0.5;
+            for (let k = 1; k <= 9; k++) {
+              const q = innerPoint(s, s.t(body.slice(bbB.max[2] - hB * 0.04 * k)));
+              if (!q || q.clearance < r0 * 0.75 || Math.hypot(q.x - tp[0], q.y - tp[1]) < apart) continue;
+              const hits = body.rayCast([q.x, q.y, hi[2] + 1], [q.x, q.y, lo[2] - 1]);
+              if (!hits || !hits.length) continue;
+              const cand = [q.x, q.y, Math.max(...hits.map((h) => h.position[2]))];
+              if (footAt(cand).area() >= full * 0.6) { tp = cand; if (bi === 0) warnings.push({ code: 'sprue_moved' }); break; }
+            }
+          }
+        }
+        const z0 = tp[2] - embed;
+        const open = footAt(tp).area();
+        if (bi === 0 && open < full * 0.35) warnings.push({ code: 'narrow_sprue', d: Math.round(2 * Math.sqrt(open / Math.PI) * 10) / 10 });
+        if (rigid) {
+          // A funnel, or any part of the channel beside the model, would lock the upper half onto
+          // the cured sprue. The channel therefore rises straight from the model and nowhere else;
+          // on a tip it starts as deep as it takes to become wide enough to pour through.
+          const rod = shadowRod(body, tp, r0, embed, full * 0.35, Math.max(embed, (bbB.max[2] - bbB.min[2]) * 0.25));
+          if (rod) cuts.push(rod);
+          taken.push({ p: tp, r: r0 });
+        } else {
+          cuts.push(channel(s, 'z', tp[0], tp[1], z0, hi[2], r0, r0 + (hi[2] - tp[2]) * 0.06, funnelR));
+          taken.push({ p: tp, r: Math.max(funnelR, r0) });
+        }
       });
       if (P.ventCount > 0 && P.ventD > 0) {
         const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-        const vents = pickSpaced(localMaxima(arr, 2), taken, Math.max(P.ventD * 4, 6), P.ventCount, d2);
-        for (const v of vents) cuts.push(frustumZ(s, v[0], v[1], v[2] - Math.min(0.8, hz * 0.1), hi[2] + 0.01, P.ventD / 2, P.ventD / 2 + 0.3));
+        const vents = pickSpaced(localMaxima(arr, 2), taken, ventGap, P.ventCount, d2);
+        for (const v of vents) {
+          const zv = v[2] - Math.min(0.8, hz * 0.1);
+          if (rigid) {
+            const rv = P.ventD / 2;
+            const rod = shadowRod(Mc, v, rv, v[2] - zv, Math.PI * rv * rv * 0.5, Math.max(v[2] - zv, Math.min(6.4, hz * 0.3)));
+            if (rod) cuts.push(rod);
+          } else cuts.push(frustumZ(s, v[0], v[1], zv, hi[2] + 0.01, P.ventD / 2, P.ventD / 2 + 0.3));
+        }
       }
     } else {
       // Channels lie in the seam plane so that both halves release them.
@@ -720,33 +861,59 @@ export function createKernel(wasm) {
       solids.forEach((body, bi) => {
         const polys = s.t(body.slice(seam)).toPolygons();
         if (!polys.length) { missed++; return; }
-        let tp = null;
+        let tp = null, byHand = false;
         if (bi === 0 && manual) {
           const x = bb.min[0] + clamp(P.pourU, 0, 1) * (bb.max[0] - bb.min[0]);
-          let best = -Infinity;
-          for (const poly of polys) {
-            for (let i = 0; i < poly.length; i++) {
-              const a = poly[i], b = poly[(i + 1) % poly.length];
-              if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) {
-                const y = a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
-                if (y > best) best = y;
-              }
-            }
-          }
-          if (best > -Infinity) tp = [x, best];
+          const y = highestAt(polys, x);
+          if (y > -Infinity) { tp = [x, y]; byHand = true; }
           else warnings.push({ code: 'pour_off_model' });
         }
         const own = [];
+        let minY = Infinity;
         for (const poly of polys) {
           const n = poly.length;
           for (let i = 0; i < n; i++) {
             const p = poly[i], a = poly[(i + n - 1) % n], b = poly[(i + 1) % n];
+            if (p[1] < minY) minY = p[1];
             if (p[1] >= a[1] && p[1] >= b[1] && (p[1] > a[1] || p[1] > b[1])) own.push([p[0], p[1]]);
           }
         }
         own.sort((p, q) => q[1] - p[1]);
+        if (!tp && own.length) {
+          // Middle of the widest stretch just below the highest point, not one of its corners.
+          const topY = own[0][1];
+          let wide = null;
+          for (const c of chordsAt(polys, topY - Math.min(0.4, (topY - minY) * 0.06))) if (!wide || c[1] - c[0] > wide[1] - wide[0]) wide = c;
+          if (wide) { const x = (wide[0] + wide[1]) / 2, y = highestAt(polys, x); if (y > -Infinity) tp = [x, y]; }
+        }
+        const auto = !byHand;
         if (!tp) tp = own[0] || polys[0][0];
         const embed = Math.min(1.2, (bb.max[1] - bb.min[1]) * 0.1);
+        // Width of the model under the channel: a tip leaves only a narrow opening.
+        const widthAt = (p) => {
+          let w = 0;
+          for (const c of chordsAt(polys, p[1] - embed)) if (c[0] <= p[0] + r0 && c[1] >= p[0] - r0) w = Math.max(w, Math.min(c[1], p[0] + r0) - Math.max(c[0], p[0] - r0));
+          return w;
+        };
+        if (auto && P.ventCount > 0 && P.ventD > 0 && own.length && widthAt(tp) < r0 * 0.9) {
+          // Where a broad stretch lies a little lower, the channel goes there and the tip is vented.
+          const topY = own[0][1], apart = Math.max(funnelR, r0) + ventGap * 0.5 + 0.5;
+          search: for (let k = 1; k <= 9; k++) {
+            const chords = chordsAt(polys, topY - (topY - minY) * 0.04 * k).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
+            for (const c of chords) {
+              if (c[1] - c[0] < r0 * 1.6) break;
+              const x = (c[0] + c[1]) / 2;
+              if (Math.abs(x - tp[0]) < apart) continue;
+              const y = highestAt(polys, x);
+              if (y === -Infinity) continue;
+              if (widthAt([x, y]) >= r0 * 1.5) { tp = [x, y]; if (bi === 0) warnings.push({ code: 'sprue_moved' }); break search; }
+            }
+          }
+        }
+        if (bi === 0) {
+          const w = widthAt(tp);
+          if (w < r0 * 0.9) warnings.push({ code: 'narrow_sprue', d: Math.round(w * 10) / 10 });
+        }
         cuts.push(channel(s, 'y', tp[0], seam, tp[1] - embed, hi[1] + tanD * (funnelR + 0.5), r0, r0 + (hi[1] - tp[1]) * 0.06, funnelR));
         taken.push({ p: tp, r: Math.max(funnelR, r0) });
         maxima.push(...own);
@@ -756,7 +923,7 @@ export function createKernel(wasm) {
       maxima.sort((p, q) => q[1] - p[1]);
       if (P.ventCount > 0 && P.ventD > 0) {
         const d1 = (a, b) => Math.abs(a[0] - b[0]);
-        const vents = pickSpaced(maxima, taken, Math.max(P.ventD * 4, 6), P.ventCount, d1);
+        const vents = pickSpaced(maxima, taken, ventGap, P.ventCount, d1);
         for (const v of vents) cuts.push(frustumY(s, v[0], seam, v[1] - 0.6, hi[1] + 0.01 + tanD * (P.ventD / 2 + 1), P.ventD / 2, P.ventD / 2 + 0.3));
       }
     }
@@ -915,7 +1082,7 @@ export function createKernel(wasm) {
       const sunk = s.t(model.translate([0, 0, -0.02]));
       const tanD = P.make === 'plaster' ? Math.tan(P.draft * Math.PI / 180) : 0;
       const eD = tanD * hi[2];
-      const body = s.t((tanD > 0 ? taperBox(s, lo, hi, 0, hi[2], eD) : box(s, lo, hi)).subtract(sunk));
+      const body = s.t(s.t((tanD > 0 ? taperBox(s, lo, hi, 0, hi[2], eD) : box(s, lo, hi)).subtract(model)).subtract(sunk));
       const parts = [], bodies = [];
       // The whole mold lifts off upwards: every face has to be visible from above.
       const uc = undercut('z', -1e9, true, { openBase: true });
@@ -932,6 +1099,7 @@ export function createKernel(wasm) {
     } finally { s.dispose(); }
   }
 
+  const RIDGE_H = 2, RIDGE_W = 2;
   function genShell(P, progress) {
     const s = new Scope();
     const warnings = [];
@@ -959,7 +1127,11 @@ export function createKernel(wasm) {
       const fin = P.seamFin !== 'none';
       const gap = 0.6;
       progress && progress('offset', 0);
-      const offs = offsetSurfaces(master, [t], P.quality, null, progress, 'offset');
+      const axisName = P.splitAxis === 'y' ? 'y' : 'x';
+      const ax = AX[axisName], oa = 1 - ax;
+      const mc = (bb.min[ax] + bb.max[ax]) / 2, mh = (bb.max[ax] - bb.min[ax]) / 2;
+      const seam = mc + clamp(P.splitPos, -1, 1) * mh * 0.9;
+      const offs = offsetSurfaces(master, [t], P.quality, null, progress, 'offset', { ax, pos: seam });
       offs.forEach((o) => s.t(o));
       const O = s.t(offs[0].trimByPlane([0, 0, 1], zp));
       const ob = O.boundingBox();
@@ -986,10 +1158,6 @@ export function createKernel(wasm) {
       jacket = s.t(jacket.subtract(s.t(Manifold.union(cuts))));
 
       // --- split the jacket along a vertical seam
-      const axisName = P.splitAxis === 'y' ? 'y' : 'x';
-      const ax = AX[axisName], oa = 1 - ax;
-      const mc = (bb.min[ax] + bb.max[ax]) / 2, mh = (bb.max[ax] - bb.min[ax]) / 2;
-      const seam = mc + clamp(P.splitPos, -1, 1) * mh * 0.9;
       const nrm = ax === 0 ? [1, 0, 0] : [0, 1, 0];
       const [pos0, neg0] = jacket.splitByPlane(nrm, seam);
       let jp = s.t(pos0), jn = s.t(neg0);
@@ -999,7 +1167,9 @@ export function createKernel(wasm) {
       if (P.keyType !== 'none') {
         const kr = clamp(jm * 0.32, 1.2, 4);
         const inset = jm / 2 + 0.2;
-        const pts = [[lo[oa] + inset, zp + inset + 1], [hi[oa] - inset, zp + inset + 1], [lo[oa] + inset, hi[2] - inset], [hi[oa] - inset, hi[2] - inset]];
+        // The lower keys sit above the stop ridges of the base plate.
+        const zlow = zp + Math.max(inset + 1, RIDGE_H + P.clearance + kr + 0.8);
+        const pts = [[lo[oa] + inset, zlow], [hi[oa] - inset, zlow], [lo[oa] + inset, hi[2] - inset], [hi[oa] - inset, hi[2] - inset]];
         const pins = [], sockets = [];
         pts.forEach((p, i) => {
           const r = i === 3 ? kr * 0.75 : kr;
@@ -1011,34 +1181,86 @@ export function createKernel(wasm) {
         jp = s.t(jp.subtract(s.t(Manifold.union(sockets))));
       }
 
-      // --- seam fin: a thin blade that leaves a slit in the silicone so it opens like a clam
+      // --- parting blades: thin fins on the jacket halves that leave a slit in the silicone, so
+      // the skin opens like a clam without cutting. A blade stands across the seam and points
+      // along the pull direction of its half: the jacket slides off the silicone, blade first.
+      const blades = [];
       if (fin) {
         const ft = 0.8;
-        const smin = [lo[0], lo[1], zp + 0.01], smax = [hi[0], hi[1], ob.max[2] + 0.01];
-        smin[ax] = seam - ft; smax[ax] = seam;
-        if (P.seamFin === 'one') smin[oa] = (bb.min[oa] + bb.max[oa]) / 2;
-        let blade = s.t(box(s, smin, smax).intersect(O));
-        // Keep a small gap to the master: its outline in the seam plane, grown by `gap`, is cut out.
-        const toZ = ax === 0 ? rotationTo([1, 0, 0]) : rotationTo([0, 1, 0]);
-        const fromZ = ax === 0 ? rotationTo([-1, 0, 0]) : rotationTo([0, -1, 0]);
+        const c = (bb.min[oa] + bb.max[oa]) / 2;
+        const eo = oa === 0 ? [1, 0, 0] : [0, 1, 0];
+        const toZ = rotationTo(eo), fromZ = rotationTo(eo.map((v) => -v));
+        // Keep a small gap to the master: its outline in the blade plane, grown by `gap`, is cut out.
         const turned = s.t(master.transform(toZ));
-        const outline = s.t(CrossSection.union([s.t(turned.slice(seam - 0.02)), s.t(turned.slice(seam - ft / 2)), s.t(turned.slice(seam - ft + 0.02))]));
-        if (!outline.isEmpty()) {
-          const grown = s.t(outline.offset(gap, 'Round'));
-          const keepOut = s.t(s.t(s.t(Manifold.extrude(grown, ft + 0.4)).translate([0, 0, seam - ft - 0.2])).transform(fromZ));
-          blade = s.t(blade.subtract(keepOut));
-        }
-        if (!blade.isEmpty()) jn = s.t(jn.add(blade));
+        const outline = s.t(CrossSection.union([s.t(turned.slice(c - ft / 2 + 0.02)), s.t(turned.slice(c)), s.t(turned.slice(c + ft / 2 - 0.02))]));
+        const grown = outline.isEmpty() ? null : s.t(s.t(outline.offset(gap, 'Round')).simplify(0.03));
+        // In the turned frame the pull axis is x (seam along x) or y (seam along y).
+        const reach = hi[ax] - lo[ax] + 10;
+        const keepOutFor = (negSide) => {
+          if (!grown) return null;
+          // The blade leaves towards the outside. Whatever lies between the master and the seam
+          // would be dragged through the master: the outline is swept up to the seam and cut out.
+          const d = negSide ? reach : -reach;
+          const v = ax === 0 ? [d, 0] : [0, d];
+          const pieces = [grown, s.t(grown.translate(v))];
+          for (const poly of grown.toPolygons()) {
+            for (let i = 0; i < poly.length; i++) {
+              const p = poly[i], q = poly[(i + 1) % poly.length];
+              const cross = (q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0];
+              if (Math.abs(cross) < 1e-9) continue;
+              const quad = [p, q, [q[0] + v[0], q[1] + v[1]], [p[0] + v[0], p[1] + v[1]]];
+              pieces.push(s.t(new CrossSection([cross > 0 ? quad : quad.reverse()])));
+            }
+          }
+          const swept = s.t(CrossSection.union(pieces));
+          return s.t(s.t(s.t(Manifold.extrude(swept, ft + 0.4)).translate([0, 0, c - ft / 2 - 0.2])).transform(fromZ));
+        };
+        const bladeFor = (negSide) => {
+          const smin = [lo[0], lo[1], zp + 0.01], smax = [hi[0], hi[1], ob.max[2] + 0.01];
+          smin[oa] = c - ft / 2; smax[oa] = c + ft / 2;
+          if (negSide) smax[ax] = seam; else smin[ax] = seam;
+          let blade = s.t(box(s, smin, smax).intersect(O));
+          const keepOut = keepOutFor(negSide);
+          if (keepOut) blade = s.t(blade.subtract(keepOut));
+          return blade;
+        };
+        const attach = (half, blade) => {
+          if (blade.isEmpty()) return half;
+          // Pieces of the blade that do not reach the jacket wall (inside a hole of the model) are dropped.
+          const comps = s.t(half.add(blade)).decompose();
+          comps.forEach((k) => s.t(k));
+          let main = comps[0];
+          for (const k of comps) if (k.volume() > main.volume()) main = k;
+          blades.push(s.t(blade.intersect(main)));
+          return main;
+        };
+        jn = attach(jn, bladeFor(true));
+        if (P.seamFin === 'both') jp = attach(jp, bladeFor(false));
       }
 
-      // --- base plate with locating lip, master fused or plugged in
+      // --- base plate. The jacket halves have to slide apart sideways, so nothing may hold them
+      // in that direction: two guide rails locate them across the pull, and short stop ridges
+      // under the jacket wall at the seam fix the closed jacket along it.
       const clr = P.clearance;
       const lip = 2.4, lipH = 3;
-      const pmin = [lo[0] - clr - lip, lo[1] - clr - lip, zp - P.baseThick], pmax = [hi[0] + clr + lip, hi[1] + clr + lip, zp];
+      const pmin = [lo[0], lo[1], zp - P.baseThick], pmax = [hi[0], hi[1], zp];
+      pmin[oa] -= clr + lip; pmax[oa] += clr + lip;
       let plate = box(s, pmin, pmax);
-      const ring = s.t(box(s, [pmin[0], pmin[1], zp - 0.01], [pmax[0], pmax[1], zp + lipH])
-        .subtract(box(s, [lo[0] - clr, lo[1] - clr, zp - 1], [hi[0] + clr, hi[1] + clr, zp + lipH + 1])));
-      plate = s.t(plate.add(ring));
+      const railA = [[pmin[0], pmin[1], zp - 0.01], [pmax[0], pmax[1], zp + lipH]];
+      const railB = [[pmin[0], pmin[1], zp - 0.01], [pmax[0], pmax[1], zp + lipH]];
+      railA[1][oa] = lo[oa] - clr; railB[0][oa] = hi[oa] + clr;
+      const ridges = [], notches = [];
+      for (const [o0, o1] of [[lo[oa] + 0.6, lo[oa] + jm - 0.6], [hi[oa] - jm + 0.6, hi[oa] - 0.6]]) {
+        const rmin = [0, 0, zp - 0.01], rmax = [0, 0, zp + RIDGE_H];
+        rmin[ax] = seam - RIDGE_W; rmax[ax] = seam + RIDGE_W; rmin[oa] = o0; rmax[oa] = o1;
+        ridges.push(box(s, rmin, rmax));
+        const nmin = [0, 0, zp - 1], nmax = [0, 0, zp + RIDGE_H + clr];
+        nmin[ax] = seam - RIDGE_W - clr; nmax[ax] = seam + RIDGE_W + clr; nmin[oa] = o0 - clr; nmax[oa] = o1 + clr;
+        notches.push(box(s, nmin, nmax));
+      }
+      plate = s.t(plate.add(s.t(Manifold.union([box(s, railA[0], railA[1]), box(s, railB[0], railB[1]), ...ridges]))));
+      const notch = s.t(Manifold.union(notches));
+      jn = s.t(jn.subtract(notch)); jp = s.t(jp.subtract(notch));
       const footCS = s.t(master.slice(zp + 0.03));
       const parts = [];
       const up = [0, 0, 1];
@@ -1060,10 +1282,11 @@ export function createKernel(wasm) {
         parts.push(partRecord(plate.translate([0, 0, 0]), 'C', 'base', up, { pull: [0, 0, -1] }));
         parts.push(partRecord(master.translate([0, 0, 0]), 'M', 'master', up, { pull: [0, 0, 0] }));
       }
-      const upJ = fin ? up : null;
-      parts.unshift(partRecord(jp.translate([0, 0, 0]), 'B', 'jacket', upJ || nrm.map((v) => -v), { pull: nrm }));
-      parts.unshift(partRecord(jn.translate([0, 0, 0]), 'A', 'jacket', upJ || nrm, { pull: nrm.map((v) => -v) }));
-      const silicone = s.t(O.subtract(master));
+      // Jacket halves print lying on their back: cavity and blade point up, no supports needed.
+      parts.unshift(partRecord(jp.translate([0, 0, 0]), 'B', 'jacket', nrm.map((v) => -v), { pull: nrm }));
+      parts.unshift(partRecord(jn.translate([0, 0, 0]), 'A', 'jacket', nrm, { pull: nrm.map((v) => -v) }));
+      let silicone = s.t(O.subtract(master));
+      for (const blade of blades) silicone = s.t(silicone.subtract(blade));
       const bodies = [partRecord(silicone.translate([0, 0, 0]), 'S', 'cast', up, { pull: [0, 0, 0] })];
       if (neckOn) warnings.push({ code: 'neck_added', d: neckR * 2 });
       return { parts, bodies, warnings, undercut: null, seam: { axis: axisName, pos: seam } };

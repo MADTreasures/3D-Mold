@@ -253,6 +253,18 @@ try {
   await p3.waitForTimeout(400);
   await p3.screenshot({ path: path.join(shots, '14-wide.png') });
   step('wide layout');
+
+  // --- a WebView that cannot start the engine gets an explanation, not a blank screen
+  const old = await browser.newContext({ viewport: { width: 412, height: 880 }, locale: 'de-CH' });
+  await old.addInitScript(() => { window.Worker = function () { throw new Error('module workers are not supported'); }; });
+  const p4 = await old.newPage();
+  await p4.goto('http://127.0.0.1:4173/');
+  await p4.waitForSelector('#boot-note', { timeout: 5000 });
+  assert.match(await p4.textContent('#boot-note'), /Android System WebView/);
+  await p4.screenshot({ path: path.join(shots, '15-outdated-webview.png') });
+  // ... and the normal start never shows it.
+  assert.equal(await page.evaluate(() => !!document.getElementById('boot-note')), false);
+  step('outdated WebView note');
   console.log('E2E OK');
 } catch (e) {
   failed = true;

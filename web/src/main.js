@@ -516,7 +516,7 @@ function warningNodes() {
   for (const w of r.warnings) {
     const key = 'w_' + w.code;
     const vars = { ...w, d: w.d !== undefined ? num(w.d, 0) : undefined };
-    out.push(h('div', { class: 'warn' + (w.code === 'neck_added' || w.code === 'cores_reassigned' ? ' info' : '') }, t(key, vars)));
+    out.push(h('div', { class: 'warn' + (['neck_added', 'cores_reassigned', 'rigid_sprue', 'sprue_moved'].includes(w.code) ? ' info' : '') }, t(key, vars)));
   }
   const all = [...r.parts, ...r.bodies];
   for (const p of r.parts) {
@@ -762,7 +762,11 @@ setBackHandler(() => {
 lastModel().then((l) => { if (l && !S.model) { S.last = l; renderWelcome(); } });
 
 // Warm up the geometry engine so the first model loads without delay.
-call('init', {}).catch((err) => toastError(err));
+call('init', {}).then(() => {
+  window.__moldReady = true;
+  const note = document.getElementById('boot-note');
+  if (note) note.remove();
+}, (err) => { toastError(err); if (window.__bootFailed) window.__bootFailed(); });
 
 // Test hook (used by the automated end-to-end tests).
 window.__mold = { S, viewer, call, loadBuffer, loadBlob, loadDemo, runGenerate, applyPlacement, version: APP_VERSION };

@@ -16,15 +16,20 @@ Die fertige App liegt unter [`dist/3D-Mold-1.0.0.apk`](dist/3D-Mold-1.0.0.apk).
   Wahlweise als Gießkästen für Silikon- oder Gipshälften oder als direkt gedruckte Form
   (optional mit Schraubenlöchern).
 - **Hüllform** – dünne Silikonhaut mit gedrucktem Stützmantel, Bodenplatte und Urmodell.
-  Braucht deutlich weniger Silikon als ein Block.
+  Braucht deutlich weniger Silikon als ein Block. Der Stützmantel ist so gebaut, dass er sich
+  immer seitlich abziehen lässt: Hinterschnitte des Modells füllt das Silikon aus. Die
+  Bodenplatte führt die Mantelhälften mit Schienen und Anschlägen.
 - **Offene Form** – einteilig, für Reliefs und Teile mit flacher Rückseite.
 
 **Automatik**
 
 - Trennebene: Achse *und* Position mit dem geringsten Hinterschnitt werden gesucht.
 - Hinterschnitt-Analyse mit Prozentwert und Einfärbung der betroffenen Flächen.
-- Einguss am höchsten Punkt, Entlüftungen an den Nebengipfeln, Passstifte in den Ecken
-  (einer kleiner, damit die Hälften nicht vertauscht werden).
+- Einguss mitten auf der höchsten Fläche, Entlüftungen an den Nebengipfeln, Passstifte in den
+  Ecken (einer kleiner, damit die Hälften nicht vertauscht werden). Bei mehreren getrennten
+  Körpern bekommt jeder seinen eigenen Einguss.
+- Starre Formen (direkt gedruckt, Gips) bekommen bei waagrechter Naht einen geraden Einguss
+  ohne Trichter, damit sich die obere Hälfte vom ausgehärteten Guss abheben lässt.
 - Lose Kerne werden erkannt und der Hälfte zugeschlagen, die sie tragen kann.
 - Entformungsschräge für Gipsformen.
 - „Flach auflegen" dreht das Modell auf seine größte Auflagefläche.
@@ -81,9 +86,15 @@ eine Veröffentlichung im Play Store einen eigenen Schlüssel eintragen
 cd web
 npm ci
 npm run dev           # Web-App im Browser
-npm test              # Geometrie-Kern
+npm test              # Geometrie-Kern und Entform-Prüfungen
 npm run build && npm run test:e2e   # Browser-Test über die ganze App
+npm run test:apk      # Web-Teil genau so, wie er in der fertigen APK steckt
 ```
+
+`test/validity.test.mjs` prüft die erzeugten Formen physikalisch: Teile überschneiden sich
+nicht, der Hohlraum ist dicht bis auf Einguss und Entlüftung, und jedes starre Teil lässt sich
+in seiner Zugrichtung abziehen, ohne an Guss, Silikon, Bodenplatte oder der anderen Hälfte
+hängen zu bleiben.
 
 ## Installation auf dem Gerät
 

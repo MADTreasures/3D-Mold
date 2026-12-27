@@ -259,3 +259,29 @@ test('every separate body gets its own pouring channel', async () => {
   assert.equal(sealedCavities(), 1, 'and that sphere stays closed (control for the check above)');
   assert.ok(vol(rz) > 0 && vol(ry) > 0 && vol(rx) > 0);
 });
+
+test('the pouring channel moves off a narrow tip and the tip gets a vent', async () => {
+  // A ball with a thin spike that rises above it, well away from the ball's top.
+  const spike = Manifold.cylinder(17, 1.5, 0.05, 24).translate([13.4, 0, 3]);
+  const shape = Manifold.union([Manifold.sphere(14, 64), spike]);
+  const codes = (r) => r.warnings.map((w) => w.code);
+  for (const axis of ['z', 'y']) {
+    const k = createKernel(wasm);
+    k.loadMesh(meshOf(shape), 'spike.stl');
+    k.setPlacement({});
+    const r = k.generate({ type: 'block2', make: 'direct', splitAxis: axis, splitPos: 0 });
+    assert.ok(codes(r).includes('sprue_moved'), `${axis}: channel moved (${codes(r)})`);
+    assert.ok(!codes(r).includes('narrow_sprue'), `${axis}: no narrow opening left`);
+    // The spike is open to the outside through its vent: straight up from the tip nothing is hit.
+    const ex = k.exportParts({ format: '3mf', printOrient: false, baseName: 't' });
+    const back = parseMeshFile(ex.bytes.buffer.slice(ex.bytes.byteOffset, ex.bytes.byteOffset + ex.bytes.byteLength), 't.3mf');
+    const whole = new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: back.positions, triVerts: back.indices }));
+    const bbw = whole.boundingBox(), bbm = k._internals.model.boundingBox();
+    const tipX = bbm.min[0] + (13.4 + 14) , tipZ = bbm.max[2];
+    const tipY = (bbm.min[1] + bbm.max[1]) / 2;
+    assert.equal(whole.rayCast([tipX, tipY, bbw.max[2] + 1], [tipX, tipY, tipZ - 0.5]).length, 0, `${axis}: vent above the tip`);
+    // Without vents the channel has to stay on the tip, and the app says that it is narrow.
+    const r0 = k.generate({ type: 'block2', make: 'direct', splitAxis: axis, splitPos: 0, ventCount: 0 });
+    assert.ok(codes(r0).includes('narrow_sprue') && !codes(r0).includes('sprue_moved'), `${axis}: stays without vents (${codes(r0)})`);
+  }
+});
