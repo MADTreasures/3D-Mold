@@ -165,3 +165,87 @@ test('pry notches: slots on the seams that reach the outside and leave keys, bol
   const k = load('bottle');
   assert.equal(k.generate({ type: 'block2', make: 'silicone', splitAxis: 'x' }).notches, 0);
 });
+
+// ---------------------------------------------------------------- round open mold
+test('open mold with a round outside: full wall all round, less material, box and casting come apart', () => {
+  for (const name of ['bottle', 'pawn', 'heart']) {
+    const k = load(name);
+    const model = k._internals.model, mb = model.boundingBox();
+    for (const make of ['silicone', 'plaster', 'direct']) {
+      const P = { type: 'open1', make, wall: 6, fill: make === 'direct' };
+      const sq = k.generate({ ...P, boxShape: 'box' });
+      const sqVol = (make === 'direct' ? k._internals.result.parts : k._internals.result.bodies)[0].m.volume();
+      const r = k.generate({ ...P, boxShape: 'round' });
+      const R = k._internals.result;
+      const cast = make === 'direct' ? R.parts[0].m : R.bodies[0].m;
+      assert.equal(cast.decompose().length, 1, `${name} ${make}: one piece`);
+      // Round: the outline is (nearly) as wide in x as in y, however long the model is.
+      const cb = cast.boundingBox();
+      const dx = cb.max[0] - cb.min[0], dy = cb.max[1] - cb.min[1];
+      assert.ok(Math.abs(dx - dy) < 0.02 * dx, `${name} ${make}: round outline ${dx.toFixed(2)} x ${dy.toFixed(2)}`);
+      // The wall is at least as thick as asked for, all round.
+      const outline = boxOf(cast).subtract(cast).decompose().filter((c) => c.intersect(model).isEmpty());
+      for (const o of outline) {
+        // Nothing of the space outside the mold comes nearer to the model than the wall.
+        const near = o.minGap(model, 6);
+        assert.ok(near >= 6 - 0.02, `${name} ${make}: wall ${near.toFixed(3)} mm`);
+      }
+      // Less material than the square mold wherever the model itself is not square.
+      if (name !== 'heart') assert.ok(cast.volume() < sqVol, `${name} ${make}: ${cast.volume().toFixed(0)} < ${sqVol.toFixed(0)}`);
+      assert.equal(r.warnings.filter((w) => w.code === 'body_enclosed').length, 0);
+      if (make !== 'direct') {
+        const tool = R.parts[0].m;
+        assert.equal(tool.decompose().length, 1);
+        assert.ok(tool.intersect(cast).volume() < 0.05, 'box and casting do not overlap');
+        // The box carries the master inside; its wall and floor (all but the master) let the casting lift out.
+        const cav = boxOf(model), cvb = cav.boundingBox();
+        const wallOnly = tool.subtract(Manifold.cube([cvb.max[0] - cvb.min[0] + 2, cvb.max[1] - cvb.min[1] + 2, cvb.max[2] - cvb.min[2] + 2]).translate([cvb.min[0] - 1, cvb.min[1] - 1, 0]));
+        let worst = 0;
+        for (const d of [0.3, 1, 3, 8, 20, 60]) worst = Math.max(worst, cast.translate([0, 0, d]).intersect(wallOnly).volume());
+        assert.ok(worst < 0.05, `${name} ${make}: the casting lifts out of its box (${worst.toFixed(3)})`);
+        // The box holds what is poured in: its inside is closed below and at the sides.
+        const tb = tool.boundingBox();
+        assert.ok(tb.min[2] < cast.boundingBox().min[2] - 1, 'a floor under the casting');
+      }
+      assert.ok(mb.max[2] > 0);
+    }
+  }
+  // Only the open mold takes the option.
+  const k = load('bottle');
+  const a = k.generate({ type: 'block2', make: 'direct', splitAxis: 'x', boxShape: 'round' });
+  const b = k.generate({ type: 'block2', make: 'direct', splitAxis: 'x' });
+  assert.equal(a.parts.length, b.parts.length);
+});
+
+// ---------------------------------------------------------------- casting volume on the pour box
+test('casting volume in ml: raised on the box floor, engraved in the mold, clear of the cavity', () => {
+  for (const [name, make, copies] of [['pawn', 'silicone', null], ['heart', 'plaster', null], ['bottle', 'silicone', [3, 1]]]) {
+    const k = load(name);
+    if (copies) k.setPlacement({ copies, gap: 6 });
+    const model = k._internals.model, mb = model.boundingBox();
+    const P = { type: 'open1', make, wall: 8 };
+    const off = k.generate({ ...P, volMark: false });
+    const body0 = k._internals.result.bodies[0].m.translate([0, 0, 0]), tool0 = k._internals.result.parts[0].m.translate([0, 0, 0]);
+    const on = k.generate(P);
+    const body1 = k._internals.result.bodies[0].m, tool1 = k._internals.result.parts[0].m;
+    assert.equal(off.volMark, 0);
+    assert.equal(on.volMark, Math.max(1, Math.round(model.volume() / 1000)), `${name}: the number is the casting volume in ml`);
+    const cut = body0.subtract(body1), add = tool1.subtract(tool0);
+    assert.ok(cut.volume() > 1 && Math.abs(cut.volume() - add.volume()) < 0.01, `${name}: what the mold loses the box gains (${cut.volume().toFixed(2)})`);
+    assert.ok(body1.subtract(body0).volume() < 1e-6 && tool0.subtract(tool1).volume() < 1e-6);
+    const cb = cut.boundingBox(), bb = body0.boundingBox();
+    assert.ok(cb.min[2] >= bb.min[2] - 1e-6 && cb.max[2] <= bb.min[2] + 0.61, 'engraved 0.6 mm into the face with the opening');
+    assert.ok(cb.max[1] < mb.min[1] - 1 && cb.min[1] > bb.min[1] + 1, 'in the wall strip in front of the model');
+    assert.ok(cb.min[0] > bb.min[0] + 1 && cb.max[0] < bb.max[0] - 1, 'inside the length of the mold');
+    assert.ok(cut.intersect(model).isEmpty());
+    assert.equal(body1.decompose().length, 1);
+    assert.equal(tool1.decompose().length, 1, 'the digits stand on the floor of the box');
+    // Seven-segment digits: as many separate marks as the number has digits (each digit is one connected figure).
+    assert.equal(cut.decompose().length, String(on.volMark).length, `${name}: ${on.volMark} ml`);
+  }
+  // Too little wall, a round outside or a printed mold: no number.
+  const k = load('pawn');
+  assert.equal(k.generate({ type: 'open1', make: 'silicone', wall: 4 }).volMark, 0);
+  assert.equal(k.generate({ type: 'open1', make: 'silicone', wall: 8, boxShape: 'round' }).volMark, 0);
+  assert.equal(k.generate({ type: 'open1', make: 'direct', wall: 8 }).volMark, 0);
+});

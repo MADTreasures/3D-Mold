@@ -1591,7 +1591,32 @@ export function createKernel(wasm) {
       const sunk = s.t(cav.translate([0, 0, -0.02]));
       const tanD = P.make === 'plaster' ? Math.tan(P.draft * Math.PI / 180) : 0;
       const eD = tanD * hi[2];
-      let body = s.t(s.t((tanD > 0 ? taperBox(s, lo, hi, 0, hi[2], eD) : box(s, lo, hi)).subtract(cav)).subtract(sunk));
+      // Round outside: the smallest circle around the model plus the wall - less material for round shapes.
+      const round = P.boxShape === 'round';
+      let cx = (bb.min[0] + bb.max[0]) / 2, cy = (bb.min[1] + bb.max[1]) / 2, R = 0, seg = 0;
+      if (round) {
+        const vp = arraysOf(cav).vp;
+        const far = () => {
+          let best = -1, at = 0;
+          for (let i = 0; i < vp.length; i += 3) { const d = (vp[i] - cx) ** 2 + (vp[i + 1] - cy) ** 2; if (d > best) { best = d; at = i; } }
+          return [Math.sqrt(best), at];
+        };
+        // The centre moves towards the farthest point in ever smaller steps (smallest enclosing circle).
+        let bestR = far()[0], bx = cx, by = cy;
+        for (let i = 1; i <= 48; i++) {
+          const [, at] = far();
+          cx += (vp[at] - cx) / (i + 1); cy += (vp[at + 1] - cy) / (i + 1);
+          const r = far()[0];
+          if (r < bestR) { bestR = r; bx = cx; by = cy; }
+        }
+        cx = bx; cy = by;
+        seg = clamp(Math.round(bestR * 4), 48, 160);
+        // The corners of the polygon lie on the circle; its flats keep the full wall.
+        R = (bestR + wall) / Math.cos(Math.PI / seg);
+      }
+      const disc = (z0, z1, r0, r1) => s.t(s.t(Manifold.cylinder(z1 - z0, r0, r1, seg)).translate([cx, cy, z0]));
+      const blank = round ? disc(0, hi[2], R, R + eD) : tanD > 0 ? taperBox(s, lo, hi, 0, hi[2], eD) : box(s, lo, hi);
+      let body = s.t(s.t(blank.subtract(cav)).subtract(sunk));
       if (P.wick) {
         // Candle wick: a fine hole through the closed end, above the highest point of every body.
         const comps = bodyCount > 1 ? cav.decompose() : [cav];
@@ -1605,6 +1630,32 @@ export function createKernel(wasm) {
         }
         body = s.t(body.subtract(holes.length === 1 ? holes[0] : s.t(Manifold.union(holes))));
       }
+      // --- the casting volume in millilitres: raised on the floor of the pour box, so it stands
+      // engraved in the mold beside the opening.
+      let volMark = 0;
+      if (P.volMark && P.make !== 'direct' && !round) {
+        const txt = String(Math.max(1, Math.round(cav.volume() / 1000)));
+        const dh = Math.min(wall - 3, 9), dw = dh * 0.55, dt = dh / 6, gap = dh * 0.3;
+        const len = txt.length * dw + (txt.length - 1) * gap;
+        if (dh >= 4 && len <= hi[0] - lo[0] - 4) {
+          // Seven segments: [u0, u1, v0, v1] in a cell dw wide and dh high.
+          const SEG = { a: [0, dw, dh - dt, dh], g: [0, dw, dh / 2 - dt / 2, dh / 2 + dt / 2], d: [0, dw, 0, dt],
+            f: [0, dt, dh / 2, dh], b: [dw - dt, dw, dh / 2, dh], e: [0, dt, 0, dh / 2], c: [dw - dt, dw, 0, dh / 2] };
+          const DIGIT = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+          const x1 = (lo[0] + hi[0]) / 2 + len / 2, y0 = lo[1] + (wall - dh) / 2;
+          const bars = [];
+          txt.split('').forEach((ch, i) => {
+            // Mirrored along x: the mold shows the number the right way round once it is turned over.
+            const right = x1 - i * (dw + gap);
+            for (const k of DIGIT[+ch]) {
+              const [u0, u1, v0, v1] = SEG[k];
+              bars.push(box(s, [right - u1, y0 + v0, -0.05], [right - u0, y0 + v1, 0.6]));
+            }
+          });
+          body = s.t(body.subtract(s.t(Manifold.union(bars))));
+          volMark = +txt;
+        }
+      }
       const parts = [], bodies = [];
       // The whole mold lifts off upwards: every face has to be visible from above.
       const uc = undercut('z', -1e9, true, { openBase: true });
@@ -1615,11 +1666,12 @@ export function createKernel(wasm) {
       } else {
         progress && progress('tools', 0.7);
         const tw = P.toolWall, tf = P.toolFloor;
-        const outer = box(s, [lo[0] - tw - eD, lo[1] - tw - eD, -tf], [hi[0] + tw + eD, hi[1] + tw + eD, hi[2]]);
+        const outer = round ? disc(-tf, hi[2], R + tw + eD, R + tw + eD)
+          : box(s, [lo[0] - tw - eD, lo[1] - tw - eD, -tf], [hi[0] + tw + eD, hi[1] + tw + eD, hi[2]]);
         parts.push(partRecord(outer.subtract(body), 'A', 'box', [0, 0, 1], { pull: [0, 0, -1] }));
         bodies.push(partRecord(body.translate([0, 0, 0]), 'A', 'cast', [0, 0, -1], { pull: [0, 0, 1] }));
       }
-      return { parts, bodies, warnings, undercut: uc, seam: null, pieceVolume };
+      return { parts, bodies, warnings, undercut: uc, seam: null, pieceVolume, volMark };
     } finally { s.dispose(); }
   }
 
@@ -1881,6 +1933,8 @@ export function createKernel(wasm) {
     P.fill = !!P.fill;
     P.bands = P.bands !== false;
     P.pry = P.pry !== false;
+    P.boxShape = P.type === 'open1' && P.boxShape === 'round' ? 'round' : 'box';
+    P.volMark = P.volMark !== false;
     P.core = !!P.core;
     P.wick = !!P.wick && P.type !== 'shell';
     P.wickD = clamp(+P.wickD || 2, 1, 6);
@@ -1950,7 +2004,7 @@ export function createKernel(wasm) {
       warnings: r.warnings,
       seam: r.seam,
       undercut: r.undercut ? { fraction: r.undercut.fraction, flags: r.undercut.flags } : null,
-      band: r.band || null, notches: r.notches || 0,
+      band: r.band || null, notches: r.notches || 0, volMark: r.volMark || 0,
       seam2: r.seam2 || null,
       stats: {
         modelVolume: r.pieceVolume || model.volume(),

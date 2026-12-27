@@ -6,7 +6,7 @@ ohne Konto, ohne Upload, ohne Internet.
 Modell öffnen (STL, OBJ, 3MF) → Formtyp wählen → Druckteile als 3MF oder STL speichern oder
 direkt an den Slicer teilen.
 
-Die fertige App liegt unter [`dist/3D-Mold-1.3.0.apk`](dist/3D-Mold-1.3.0.apk).
+Die fertige App liegt unter [`dist/3D-Mold-1.4.0.apk`](dist/3D-Mold-1.4.0.apk).
 
 ## Funktionen
 
@@ -26,7 +26,8 @@ Die fertige App liegt unter [`dist/3D-Mold-1.3.0.apk`](dist/3D-Mold-1.3.0.apk).
   immer seitlich abziehen lässt: Hinterschnitte des Modells füllt das Silikon aus. Die
   Bodenplatte führt die Mantelhälften mit Schienen und Anschlägen. Auf Wunsch mit gedruckten
   Klammern.
-- **Offene Form** – einteilig, für Reliefs und Teile mit flacher Rückseite.
+- **Offene Form** – einteilig, für Reliefs und Teile mit flacher Rückseite; außen eckig oder
+  rund (rund spart Material). Im Gießkasten steht auf Wunsch das Gussvolumen in ml.
 
 **Für starre Formen**
 

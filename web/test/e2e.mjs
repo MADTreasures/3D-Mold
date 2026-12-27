@@ -198,6 +198,19 @@ try {
   // --- several copies and shrinkage
   await page.tap('#tabs [data-tab="mold"]');
   await regen(() => page.tap('.tcard[data-type="open1"]'));
+  // The pour box carries the casting volume in ml on its floor.
+  const vm = await page.evaluate(() => ({ make: window.__mold.S.params.make, n: window.__mold.S.result.volMark, ml: Math.round(window.__mold.S.model.volume / 1000) }));
+  if (vm.make !== 'direct') assert.equal(vm.n, Math.max(1, vm.ml), 'casting volume on the box floor');
+  await page.tap('#seg-mode button[data-v="print"]');
+  await shot('09e1-open-box-volume');
+  await page.tap('#seg-mode button[data-v="assembly"]');
+  // The open mold with a round outside takes less material.
+  const sqVol = await page.evaluate(() => window.__mold.S.result.parts.reduce((a, p) => a + p.volume, 0));
+  await regen(() => page.tap('.seg button[data-v="round"]'));
+  const rdVol = await page.evaluate(() => window.__mold.S.result.parts.reduce((a, p) => a + p.volume, 0));
+  assert.ok(rdVol > 0 && rdVol < sqVol, `round outside: ${rdVol} < ${sqVol}`);
+  await shot('09e2-open-round');
+  await regen(() => page.tap('.seg button[data-v="box"]'));
   await page.tap('#tabs [data-tab="model"]');
   const one = await page.evaluate(() => ({ size: window.__mold.S.model.size, vol: window.__mold.S.model.volume }));
   await regen(() => page.evaluate(() => { window.__mold.S.copies = [3, 2]; window.__mold.applyPlacement(); }));

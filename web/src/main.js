@@ -6,7 +6,7 @@ import { DEFAULT_PARAMS } from './core/params.js';
 import { rememberModel, lastModel, forgetModel } from './store.js';
 import { guide } from './guide.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ helpers
@@ -488,6 +488,11 @@ function moldPanel() {
         h('p', { class: 'hint' }, t('core_hint'))));
     }
   }
+  if (P.type === 'open1') {
+    out.push(group(t('shape'),
+      seg([{ v: 'box', label: t('shape_box') }, { v: 'round', label: t('shape_round') }], P.boxShape === 'round' ? 'round' : 'box', (v) => { P.boxShape = v; S.needFit = true; scheduleGenerate(0); }),
+      h('p', { class: 'hint' }, t('shape_hint'))));
+  }
   if (P.type !== 'open1') {
     const cored = P.type === 'block2' && P.make === 'direct' && P.core && !multi;
     const axes = P.type === 'shell' || multi || cored ? ['x', 'y'] : ['x', 'y', 'z'];
@@ -561,7 +566,9 @@ function detailsPanel() {
   }
   if (cast && P.type !== 'shell') {
     out.push(group(t('tool'), field(t('tool_wall'), 'toolWall', 1.2, 6, 0.2, 'mm'), field(t('tool_floor'), 'toolFloor', 1.2, 6, 0.2, 'mm'),
-      P.make === 'plaster' ? field(t('draft'), 'draft', 0, 10, 0.5, '°') : null));
+      P.make === 'plaster' ? field(t('draft'), 'draft', 0, 10, 0.5, '°') : null,
+      P.type === 'open1' ? toggleRow(t('vol_mark'), P.volMark !== false, (v) => { P.volMark = v; scheduleGenerate(0); }) : null,
+      P.type === 'open1' ? h('p', { class: 'hint' }, t('vol_mark_hint')) : null));
   }
   if (P.type === 'open1') out.push(wickGroup());
   return out;
