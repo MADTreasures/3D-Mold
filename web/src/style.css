@@ -33,6 +33,8 @@ input, select { font: inherit; color: inherit; }
 
 #status { position: absolute; left: 50%; transform: translateX(-50%); top: calc(58px + var(--safe-t)); z-index: 6; background: #1f262ee6; border: 1px solid var(--line);
   border-radius: 999px; padding: 7px 14px 9px; display: flex; align-items: center; gap: 9px; font-size: 13px; backdrop-filter: blur(8px); overflow: hidden; white-space: nowrap; }
+/* With a model open the note sits below the view buttons instead of covering them. */
+#app:not(.nosheet) #status { top: calc(104px + var(--safe-t)); }
 #status .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #ffffff14; }
 #status .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s linear; }
 .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff33; border-top-color: var(--accent); animation: spin .8s linear infinite; }

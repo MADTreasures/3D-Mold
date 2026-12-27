@@ -124,3 +124,44 @@ test('shell jacket: grooves and printed clamps', () => {
     }
   }
 });
+
+// ---------------------------------------------------------------- pry notches
+test('pry notches: slots on the seams that reach the outside and leave keys, bolts and cavity alone', () => {
+  for (const [name, P] of [['bottle', { splitAxis: 'x' }], ['bottle', { splitAxis: 'z' }], ['bottle', { splitAxis: 'x', bolts: true }], ['pawn', { splitAxis: 'x', parts: 4 }], ['pawn', { splitAxis: 'y', parts: 8 }]]) {
+    const k = load(name);
+    const run = (pry) => {
+      const r = k.generate({ type: 'block2', make: 'direct', ventCount: 0, ...P, pry });
+      return { r, parts: k._internals.result.parts.map((p) => ({ id: p.id, pull: p.pull, m: p.m.translate([0, 0, 0]) })) };
+    };
+    const off = run(false), on = run(true);
+    assert.equal(off.r.notches, 0);
+    assert.ok(on.r.notches >= 2, `${name}: at least one notch on each side of the first seam`);
+    const mOff = Manifold.union(off.parts.map((p) => p.m)), mOn = Manifold.union(on.parts.map((p) => p.m));
+    assert.ok(mOn.subtract(mOff).volume() < 1e-6, 'notches only take material away');
+    const cuts = mOff.subtract(mOn).decompose().filter((c) => c.volume() > 0.01);
+    assert.equal(cuts.length, on.r.notches, 'every notch is a pocket of its own');
+    const bb = mOn.boundingBox();
+    const model = k._internals.model;
+    for (const c of cuts) {
+      const b = c.boundingBox();
+      assert.ok(c.volume() < 150, `a small slot (${c.volume().toFixed(0)} mm3)`);
+      assert.ok([0, 1].some((a) => Math.abs(b.min[a] - bb.min[a]) < 1e-3 || Math.abs(b.max[a] - bb.max[a]) < 1e-3), 'open to the outside');
+      // Far from the cavity: the wall behind the slot stays.
+      assert.ok(c.intersect(model).isEmpty(), 'not into the cavity');
+    }
+    // Same parts otherwise: one piece each, and they still leave along their pull.
+    for (const p of on.parts) {
+      assert.equal(p.m.decompose().length, 1, `part ${p.id} is one piece`);
+      const others = Manifold.union(on.parts.filter((o) => o !== p).map((o) => o.m));
+      let worst = 0;
+      for (const d of [0.3, 1, 3, 8, 20, 60]) worst = Math.max(worst, p.m.translate(p.pull.map((v) => v * d)).intersect(others).volume());
+      assert.ok(worst < 0.05, `${name}: part ${p.id} leaves the others (${worst.toFixed(3)})`);
+    }
+    // The cavity is as tight as before: the air inside did not gain a way out.
+    const air = (mold) => boxOf(mold).subtract(mold).decompose().filter((c) => c.intersect(model).volume() > model.volume() * 0.5)[0];
+    assert.ok(Math.abs(air(mOn).volume() - air(mOff).volume()) < 1e-3, 'the cavity is unchanged');
+  }
+  // Casting boxes get none.
+  const k = load('bottle');
+  assert.equal(k.generate({ type: 'block2', make: 'silicone', splitAxis: 'x' }).notches, 0);
+});

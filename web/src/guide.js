@@ -18,7 +18,7 @@ const DE = {
       'Teile an den Passungen zusammensetzen und mit Gummibändern in den Nuten oder mit Schrauben schließen.',
       'Langsam in dünnem Strahl durch den Einguss gießen, bis das Material in den Entlüftungen steht.',
       'Aushärten lassen. Zeiten des Herstellers einhalten.',
-      'Bänder lösen und die Teile gerade abziehen. Bei 3 oder 4 Teilen jedes Teil schräg nach außen ziehen.',
+      'Bänder lösen. Sitzt die Form fest, einen flachen Schraubendreher in eine Hebelkerbe an der Naht stecken und leicht drehen. Die Teile gerade abziehen, bei mehr als zwei Teilen jedes Teil nach außen.',
       'Anguss und Entlüftungsstege abtrennen, Naht versäubern.',
     ],
     block2_cast: [
@@ -53,6 +53,7 @@ const DE = {
     ],
   },
   wick: 'Kerzen: Docht durch den Dochtkanal ziehen, außen verknoten oder mit Knete abdichten und oben an einem Stäbchen mittig halten. Wachs nicht heißer als nötig gießen.',
+  shellCandle: 'Kerzen in der Hüllform: Die Silikonhaut am Boden der umgedrehten Form – unter der Öffnung, durch die das Silikon in den Mantel gegossen wurde – mit einer dicken Nadel durchstechen, den Docht hindurchziehen und außen verknoten. Das Loch schließt sich um den Docht von selbst.',
   copies: 'Mehrfachform: Jede Kopie hat ihren eigenen Einguss. Reihum in kleinen Mengen füllen, damit alle gleichzeitig steigen.',
   core: 'Kern: Den Kern vor dem Schließen dünn mit Trennmittel einstreichen und durch die Öffnung in der Formwand stecken. Nach dem Aushärten zuerst die Hälften abziehen, dann den Kern gerade herausziehen. Am leichtesten gießt es sich mit der Öffnung des Gefäßes nach unten: Dann liegt der breite Boden oben am Einguss.',
   materialList: [
@@ -92,7 +93,7 @@ const EN = {
       'Join the parts at the keys and close them with rubber bands in the grooves or with bolts.',
       'Pour slowly in a thin stream through the pouring channel until the material shows in the vents.',
       'Let it cure. Keep to the times of the manufacturer.',
-      'Take the bands off and pull the parts off straight. With 3 or 4 parts pull each part outwards at an angle.',
+      'Take the bands off. If the mold sticks, put a flat screwdriver into a pry notch on the seam and twist gently. Pull the parts off straight, with more than two parts each part outwards.',
       'Cut off the sprue and the vent stems and clean up the seam.',
     ],
     block2_cast: [
@@ -127,6 +128,7 @@ const EN = {
     ],
   },
   wick: 'Candles: thread the wick through the wick channel, knot it outside or seal it with clay and hold it centred on a stick above. Do not pour the wax hotter than needed.',
+  shellCandle: 'Candles in the shell mold: pierce the silicone skin at the bottom of the mold turned upside down - below the opening through which the silicone was poured into the jacket - with a thick needle, pull the wick through and knot it outside. The hole closes around the wick by itself.',
   copies: 'Multiple copies: every copy has its own pouring channel. Fill them in turn in small amounts so that all rise together.',
   core: 'Core: coat the core thinly with release agent before closing and push it through the opening in the mold wall. After curing pull the halves off first, then pull the core straight out. Pouring is easiest with the opening of the vessel facing down: the broad base is then on top at the pouring channel.',
   materialList: [
@@ -154,7 +156,8 @@ export function guide(lang, ctx) {
   const key = ctx.type === 'shell' ? 'shell' : `${ctx.type}_${ctx.cast ? 'cast' : 'direct'}`;
   const steps = (G.flows[key] || G.flows.block2_direct).map((s) => s.replace('{mat}', ctx.mat || ''));
   const notes = [];
-  if (ctx.wick) notes.push(G.wick);
+  if (ctx.type === 'shell') notes.push(G.shellCandle); // no wick channel there: the skin is pierced
+  else if (ctx.wick) notes.push(G.wick);
   if (ctx.copies > 1) notes.push(G.copies);
   if (ctx.core) notes.push(G.core);
   return { title: G.title, labels: { steps: G.steps, print: G.print, materials: G.materials, trouble: G.trouble }, steps, notes, printTips: G.printTips, materials: G.materialList, trouble: G.troubleList };

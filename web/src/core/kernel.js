@@ -417,6 +417,47 @@ export function createKernel(wasm) {
   }
 
   /**
+   * Release check for wedges around a vertical axis through `axis` (world coordinates): every
+   * wedge leaves along its bisector `pulls[i]`, so the faces of the model inside it have to be
+   * seen from that side.
+   */
+  function undercutWedges(axis, pulls, pos) {
+    const { vp, tv } = modelArrays;
+    const nT = tv.length / 3;
+    const flags = new Uint8Array(nT);
+    const owner = new Int8Array(nT);
+    let cen = null, area = null, areaAll = 0, bad = 0;
+    pulls.forEach((u, w) => {
+      // Turned about z so that the pull becomes +x'.
+      const rp = new Float32Array(vp.length);
+      const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < vp.length; i += 3) {
+        const v = [vp[i] * u[0] + vp[i + 1] * u[1], vp[i + 1] * u[0] - vp[i] * u[1], vp[i + 2]];
+        for (let k = 0; k < 3; k++) { rp[i + k] = v[k]; if (v[k] < min[k]) min[k] = v[k]; if (v[k] > max[k]) max[k] = v[k]; }
+      }
+      const V = visibilityOf({ vp: rp, tv }, { min, max }, 'x');
+      if (!cen) {
+        // Which wedge a face belongs to: the one whose bisector is nearest to it.
+        area = V.area; areaAll = V.areaAll;
+        cen = new Float32Array(nT * 2);
+        for (let t = 0; t < nT; t++) {
+          const a = tv[t * 3] * 3, b = tv[t * 3 + 1] * 3, c = tv[t * 3 + 2] * 3;
+          const cx = (vp[a] + vp[b] + vp[c]) / 3 - axis[0], cy = (vp[a + 1] + vp[b + 1] + vp[c + 1]) / 3 - axis[1];
+          let best = -Infinity, at = 0;
+          for (let j = 0; j < pulls.length; j++) { const d = cx * pulls[j][0] + cy * pulls[j][1]; if (d > best) { best = d; at = j; } }
+          owner[t] = at;
+        }
+      }
+      for (let t = 0; t < nT; t++) {
+        if (owner[t] !== w) continue;
+        const v = V.vis[t];
+        if (v !== 0 && v !== 1) { bad += area[t]; flags[t] = 1; }
+      }
+    });
+    return { fraction: areaAll > 0 ? bad / areaAll : 0, flags, pos };
+  }
+
+  /**
    * "Lay flat": finds the face the model rests on best (largest flat support, judged on the
    * convex hull and on the real surface) and returns the placement rotation that puts it on
    * the bed.
@@ -746,8 +787,9 @@ export function createKernel(wasm) {
     return out;
   }
 
-  function keySolids(s, type, x, y, z, r, clr, dir) {
+  function keySolids(s, type, x, y, z, r, clr, dir, flank = 1) {
     // Returns [pin, socket] centred at (x, y) on the plane z; the pin points along dir (+1/-1).
+    // `flank` is the tangent of the angle between seam and pull for 'bevel' keys.
     const mirror = (m) => (dir > 0 ? m : s.t(s.t(m.translate([0, 0, -z])).mirror([0, 0, 1])).translate([0, 0, z]));
     let pin, socket;
     if (type === 'sphere') {
@@ -756,8 +798,19 @@ export function createKernel(wasm) {
       return [pin, socket];
     }
     // 'bevel': sides at 45 degrees, so the part also leaves at an angle of up to 45 degrees.
-    const h = type === 'bevel' ? r * 0.7 : type === 'cone' ? r * 1.1 : r * 1.4;
+    const h = type === 'bevel' ? r * 0.7 * flank : type === 'cone' ? r * 1.1 : r * 1.4;
     const top = type === 'bevel' ? r * 0.3 : type === 'cone' ? r * 0.5 : r * 0.88;
+    if (type === 'bevel') {
+      // The flank keeps its angle down into the part it stands on, and the socket runs parallel
+      // to it at the clearance - a flank that is too steep would lock the part.
+      const run = r - top, L = Math.hypot(run, h);
+      // Rooted only as deep as the foot may widen without leaving the wall.
+      const root = Math.min(0.6, 0.3 * h / run);
+      const rb = r + root * run / h, off = clr * L / h;
+      pin = frustumZ(s, x, y, z - root, z + h, rb, top);
+      socket = frustumZ(s, x, y, z - root, z + h + clr, rb + off, top + off - clr * run / h);
+      return [s.t(mirror(pin)), s.t(mirror(socket))];
+    }
     pin = frustumZ(s, x, y, z - 0.6, z + h, r, top);
     socket = frustumZ(s, x, y, z - 0.6, z + h + clr * 1.5, r + clr, top + clr);
     return [s.t(mirror(pin)), s.t(mirror(socket))];
@@ -920,6 +973,10 @@ export function createKernel(wasm) {
     const rigid = P.make !== 'silicone';
     // Three or four parts: a second seam at right angles to the first, through the pouring channel.
     const multi = vertical && P.make === 'direct' && P.parts > 2 ? P.parts : 2;
+    // Number of seam planes through the pouring axis and the flank of the keys: a segment leaves
+    // along the bisector of its wedge, so a key may rise no steeper than half the wedge angle.
+    const fan = multi > 4 ? multi / 2 : 2;
+    const flank = fan > 2 ? Math.tan(Math.PI / (2 * fan)) * 0.9 : 1;
     let x2 = (bb.min[0] + bb.max[0]) / 2 + clamp(P.split2Pos, -1, 1) * (bb.max[0] - bb.min[0]) / 2 * 0.9;
     const full = Math.PI * r0 * r0;
     const ventGap = Math.max(P.ventD * 4, 6);
@@ -1135,6 +1192,7 @@ export function createKernel(wasm) {
 
     // --- registration keys in the four corners of the flange
     const keys = [];
+    const seamItems = []; // keys and bolt holes in the first seam: {x, y, r}
     if (P.keyType !== 'none') {
       let kd = P.keySize > 0 ? P.keySize : clamp(wall * 0.55, 3, 12);
       kd = Math.min(kd, wall - 1.6);
@@ -1150,10 +1208,11 @@ export function createKernel(wasm) {
             if (vertical ? (d < t.r + r + 0.8 && c[1] > hi[1] - wall * 2) : d < t.r + r + 0.8) return;
           }
           keys.push({ x: c[0], y: c[1], r });
+          seamItems.push({ x: c[0], y: c[1], r });
         });
         const pins = [], sockets = [];
         for (const k of keys) {
-          const [pin, socket] = keySolids(s, multi > 2 ? 'bevel' : P.keyType, k.x, k.y, seam, k.r, P.clearance, +1);
+          const [pin, socket] = keySolids(s, multi > 2 ? 'bevel' : P.keyType, k.x, k.y, seam, k.r, P.clearance, +1, flank);
           pins.push(pin); sockets.push(socket);
         }
         if (pins.length) {
@@ -1172,10 +1231,60 @@ export function createKernel(wasm) {
         const mx = (lo[0] + hi[0]) / 2, my = (lo[1] + hi[1]) / 2;
         const pts = [[mx, lo[1] + inset], [lo[0] + inset, my], [hi[0] - inset, my]];
         if (!vertical) pts.push([mx, hi[1] - inset]);
+        for (const q of pts) seamItems.push({ x: q[0], y: q[1], r: br });
         const holes = pts.map((p) => frustumZ(s, p[0], p[1], lo[2] - 1, hi[2] + 1, br, br));
         const all = s.t(Manifold.union(holes));
         lower = s.t(lower.subtract(all));
         upper = s.t(upper.subtract(all));
+      }
+    }
+    // Where the ray from the pouring axis leaves the block, and through which face.
+    const exit = (dx, dz) => {
+      const tx = dx > 1e-9 ? (hi[0] - x2) / dx : dx < -1e-9 ? (lo[0] - x2) / dx : Infinity;
+      const tz = dz > 1e-9 ? (hi[2] - seam) / dz : dz < -1e-9 ? (lo[2] - seam) / dz : Infinity;
+      return tx <= tz ? { t: tx, face: dx > 0 ? 0 : 1, comp: Math.abs(dx) } : { t: tz, face: dz > 0 ? 2 : 3, comp: Math.abs(dz) };
+    };
+    // Keys of the further seams (set below) - the pry notches keep clear of them.
+    const fanKeyR = fan > 2 ? clamp(wall * 0.3, 1.2, 5) : clamp(wall * 0.25, 1.2, 4);
+    const fanH = hi[1] - lo[1];
+    const fanKeyY = fanH * 0.24 > 2 * fanKeyR + 2 ? [lo[1] + fanH * 0.38, lo[1] + fanH * 0.62] : [lo[1] + fanH * 0.5];
+    const fanKeys = P.keyType !== 'none' && fanKeyR * 2 + 1.6 <= wall;
+
+    // --- pry notches: slots on the seams where a screwdriver separates the printed parts
+    let notches = 0;
+    if (P.pry && P.make === 'direct') {
+      const nh = 2, nd = clamp(wall * 0.4, 1.5, 3.5), w = clamp(fanH * 0.22, 5, 12);
+      const planes = [[0, 1], [0, -1]];
+      if (multi === 3) planes.push([Math.PI / 2, 1]);
+      else if (multi > 3) for (let k = 1; k < fan; k++) planes.push([k * Math.PI / fan, 1], [k * Math.PI / fan, -1]);
+      const cutters = [];
+      for (const [phi, sgn] of planes) {
+        const d = [sgn * Math.cos(phi), sgn * Math.sin(phi)];
+        const e = exit(d[0], d[1]);
+        // What sits in this seam near the outer face: keys and bolt holes (height and radius).
+        const near = phi === 0
+          ? seamItems.filter((q) => Math.abs(q.x - (x2 + d[0] * e.t)) < nd + q.r + 1.5).map((q) => ({ y: q.y, r: q.r + 1.2 }))
+          : (fanKeys ? fanKeyY.map((y) => ({ y, r: fanKeyR + 2 })) : []);
+        // As near to the middle as keys and bolts allow, narrower if need be.
+        let yc = null, wn = w;
+        for (const width of [w, Math.max(5, w * 0.7)]) {
+          for (let i = 0; i <= 40 && yc === null; i++) {
+            const y = lo[1] + fanH * (0.5 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.02);
+            if (y - width / 2 < lo[1] + 2 || y + width / 2 > hi[1] - (vertical ? topMargin : 2)) continue;
+            if (near.every((q) => Math.abs(y - q.y) >= width / 2 + q.r)) { yc = y; wn = width; }
+          }
+          if (yc !== null) break;
+        }
+        if (yc === null) continue;
+        const t0 = e.t - nd / e.comp, t1 = e.t + 1;
+        const local = box(s, [sgn > 0 ? t0 : -t1, yc - wn / 2, -nh], [sgn > 0 ? t1 : -t0, yc + wn / 2, 0]);
+        cutters.push(s.t(s.t(local.rotate([0, -phi * 180 / Math.PI, 0])).translate([x2, 0, seam])));
+      }
+      if (cutters.length) {
+        const all = cutters.length === 1 ? cutters[0] : s.t(Manifold.union(cutters));
+        lower = s.t(lower.subtract(all));
+        upper = s.t(upper.subtract(all));
+        notches = cutters.length;
       }
     }
     // --- grooves for rubber bands that hold the closed mold together (rigid halves)
@@ -1205,42 +1314,72 @@ export function createKernel(wasm) {
         band = { n: spots.length, loop: 2 * ((hi[o] - lo[o]) + (hi[2] - lo[2])) - 8 * depth };
       }
     }
-    // --- second seam: the upper half (three parts) or both halves (four parts) are divided again
+    // --- further seams through the pouring axis: the upper half (three parts) or both halves are
+    // divided into wedges. Plane k stands at k * 180 / fan degrees to the first seam.
     let segments = null;
     if (multi > 2) {
-      const kr = clamp(wall * 0.25, 1.2, 4);
-      const H = hi[1] - lo[1];
-      const ys = H * 0.24 > 2 * kr + 2 ? [lo[1] + H * 0.38, lo[1] + H * 0.62] : [lo[1] + H * 0.5];
-      const toX = (m) => s.t(m.rotate([0, 90, 0])); // +z onto +x
-      const divide = (half, zk) => {
-        const [r0_, l0_] = half.splitByPlane([1, 0, 0], x2);
-        let left = s.t(l0_), right = s.t(r0_);
-        if (left.isEmpty() || right.isEmpty()) throw new MoldError('seam_misses_model');
-        if (P.keyType !== 'none' && kr * 2 + 1.6 <= wall) {
-          const pins = [], sockets = [];
-          for (const y of ys) {
-            const [pin, socket] = keySolids(s, 'bevel', 0, 0, 0, kr, P.clearance, +1);
-            pins.push(s.t(toX(pin).translate([x2, y, zk])));
-            sockets.push(s.t(toX(socket).translate([x2, y, zk])));
-          }
-          left = s.t(left.add(s.t(Manifold.union(pins))));
-          right = s.t(right.subtract(s.t(Manifold.union(sockets))));
+      const kr = fanKeyR, ys = fanKeyY, withKeys = fanKeys;
+      const FACE_IN = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]]; // inward normal of the faces x+, x-, z+, z-
+      /** The face of the block a wedge has most of: it is printed standing on it. */
+      const restFace = (b0, b1) => {
+        const len = [0, 0, 0, 0];
+        let prev = null;
+        for (let i = 0; i <= 48; i++) {
+          const b = b0 + (b1 - b0) * i / 48;
+          const e = exit(Math.cos(b), Math.sin(b));
+          const pt = [x2 + Math.cos(b) * e.t, seam + Math.sin(b) * e.t];
+          if (prev && prev.face === e.face) len[e.face] += Math.hypot(pt[0] - prev.pt[0], pt[1] - prev.pt[1]);
+          prev = { face: e.face, pt };
         }
-        return [left, right];
+        return FACE_IN[len.indexOf(Math.max(...len))];
       };
-      const q = Math.SQRT1_2;
-      segments = [];
-      if (multi === 4) {
-        const [ll, lr] = divide(lower, lo[2] + wall / 2);
-        segments.push({ m: ll, up: 1, pull: [-q, 0, -q] }, { m: lr, up: 1, pull: [q, 0, -q] });
-      } else segments.push({ m: lower, up: 1, pull: [0, 0, -1] });
-      const [ul, ur] = divide(upper, hi[2] - wall / 2);
-      segments.push({ m: ul, up: -1, pull: [-q, 0, q] }, { m: ur, up: -1, pull: [q, 0, q] });
+      /** Divides one half (sgn +1: beyond the first seam, -1: before it) into its wedges. */
+      const divide = (half, sgn) => {
+        const out = [];
+        let rest = half;
+        for (let k = 1; k < fan; k++) {
+          const phi = k * Math.PI / fan;
+          const n = [-Math.sin(phi), 0, Math.cos(phi)];
+          const [pos_, neg_] = rest.splitByPlane(n, n[0] * x2 + n[2] * seam);
+          // Beyond the first seam the wedge that is cut off lies behind the plane, before it in front.
+          let wedge = s.t(sgn > 0 ? neg_ : pos_);
+          rest = s.t(sgn > 0 ? pos_ : neg_);
+          if (wedge.isEmpty() || rest.isEmpty()) throw new MoldError('seam_misses_model');
+          if (withKeys) {
+            // Keys sit in the outer wall, on the half of the plane that belongs to this half of the block.
+            const d = [sgn * Math.cos(phi), sgn * Math.sin(phi)];
+            const e = exit(d[0], d[1]);
+            const tk = e.t - wall / 2 / e.comp;
+            const pins = [], sockets = [];
+            for (const y of ys) {
+              const [pin, socket] = keySolids(s, 'bevel', 0, 0, 0, kr, P.clearance, +1, flank);
+              const put = (m) => s.t(s.t(m.rotate([0, -phi * 180 / Math.PI, 0])).translate([x2 + d[0] * tk, y, seam + d[1] * tk]));
+              pins.push(put(pin)); sockets.push(put(socket));
+            }
+            const pinAll = s.t(Manifold.union(pins)), socketAll = s.t(Manifold.union(sockets));
+            // The pins point along the plane normal: they stand on the piece behind the plane.
+            if (sgn > 0) { wedge = s.t(wedge.add(pinAll)); rest = s.t(rest.subtract(socketAll)); }
+            else { rest = s.t(rest.add(pinAll)); wedge = s.t(wedge.subtract(socketAll)); }
+          }
+          out.push(wedge);
+        }
+        out.push(rest);
+        return out.map((m, j) => {
+          const b0 = (sgn > 0 ? 0 : Math.PI) + j * Math.PI / fan, b1 = b0 + Math.PI / fan, b = (b0 + b1) / 2;
+          return { m, up: fan > 2 ? restFace(b0, b1) : [0, 0, -sgn], pull: [Math.cos(b), 0, Math.sin(b)] };
+        });
+      };
+      segments = multi === 3 ? [{ m: lower, up: [0, 0, 1], pull: [0, 0, -1] }] : divide(lower, -1);
+      segments.push(...divide(upper, +1));
       let floating = 0;
-      for (const g of segments) if (g.m.decompose().length > 1) floating++;
+      for (const g of segments) {
+        const comps = g.m.decompose();
+        comps.forEach((c) => s.t(c));
+        if (comps.length > 1) floating++;
+      }
       if (floating && !warnings.some((w) => w.code === 'floating_cores')) warnings.push({ code: 'floating_cores', n: floating });
     }
-    return { lower, upper, lo, hi, seam, coreSolids, band, segments, x2, cutAll };
+    return { lower, upper, lo, hi, seam, coreSolids, band, segments, x2, cutAll, notches };
   }
 
   /** Groove for a rubber band: runs once around the box lo..hi in the plane where axis `a` equals `at`. */
@@ -1370,7 +1509,7 @@ export function createKernel(wasm) {
       const parts = [], bodies = [];
       if (B.segments) {
         B.segments.forEach((g, i) => {
-          parts.push(partRecord(back(g.m), 'ABCD'[i], 'segment', g.up > 0 ? nrm : neg, { pull: applyDir(frame.inv, g.pull) }));
+          parts.push(partRecord(back(g.m), 'ABCDEFGH'[i], 'segment', applyDir(frame.inv, g.up), { pull: applyDir(frame.inv, g.pull) }));
         });
       } else if (P.make === 'direct') {
         parts.push(partRecord(back(B.lower), 'A', 'half', nrm, { pull: neg }));
@@ -1406,13 +1545,22 @@ export function createKernel(wasm) {
         const e2 = applyDir(frame.inv, [1, 0, 0]);
         const a2 = Math.abs(e2[0]) > 0.5 ? 0 : 1;
         seam2 = { axis: 'xyz'[a2], pos: B.x2 * e2[a2] };
-        uc = undercutSegments(AX[axisName], seamWorld, a2, seam2.pos, B.segments.length === 4);
+        if (B.segments.length > 4) {
+          const axis = applyDir(frame.inv, [B.x2, 0, B.seam]);
+          const pulls = B.segments.map((g) => applyDir(frame.inv, g.pull));
+          uc = undercutWedges(axis, pulls, seamWorld);
+          seam2.fan = { at: [axis[0], axis[1]], dirs: Array.from({ length: B.segments.length / 2 }, (_, k) => {
+            const phi = k * 2 * Math.PI / B.segments.length;
+            const d = applyDir(frame.inv, [Math.cos(phi), 0, Math.sin(phi)]);
+            return [d[0], d[1]];
+          }) };
+        } else uc = undercutSegments(AX[axisName], seamWorld, a2, seam2.pos, B.segments.length === 4);
       } else if (cores.length) {
         const all = cores.length === 1 ? cores[0].m : s.t(Manifold.union(cores.map((k) => k.m)));
         uc = undercut(axisName, seamWorld, true, { free: (pts) => all.windingNumber(pts.map((p) => applyDir(frame.m, p))).map((w) => w !== 0) });
       } else uc = undercut(axisName, seamWorld, true, { coreTest });
       if (filled) { uc.before = uc.fraction; uc.fraction = 0; if (uc.flags) uc.flags.fill(0); }
-      return { parts, bodies, warnings, undercut: uc, seam: { axis: axisName, pos: seamWorld }, seam2, pieceVolume: filled ? Mc.volume() : 0, band: B.band };
+      return { parts, bodies, warnings, undercut: uc, seam: { axis: axisName, pos: seamWorld }, seam2, pieceVolume: filled ? Mc.volume() : 0, band: B.band, notches: B.notches };
     } finally { s.dispose(); }
   }
 
@@ -1724,10 +1872,11 @@ export function createKernel(wasm) {
     P.draft = clamp(Number.isFinite(+P.draft) ? +P.draft : 3, 0, 15);
     P.fill = !!P.fill;
     P.bands = P.bands !== false;
+    P.pry = P.pry !== false;
     P.core = !!P.core;
     P.wick = !!P.wick && P.type !== 'shell';
     P.wickD = clamp(+P.wickD || 2, 1, 6);
-    P.parts = P.type === 'block2' && P.make === 'direct' && [3, 4].includes(+P.parts) ? +P.parts : 2;
+    P.parts = P.type === 'block2' && P.make === 'direct' && [3, 4, 6, 8].includes(+P.parts) ? +P.parts : 2;
     if (P.parts > 2 && P.splitAxis === 'z') P.splitAxis = 'x';
     P.split2Pos = clamp(+P.split2Pos || 0, -1, 1);
     P.clamps = !!P.clamps;
@@ -1744,20 +1893,30 @@ export function createKernel(wasm) {
     else if (P.type === 'open1') r = genOpen1(P, progress);
     else r = genBlock2(P, progress);
     progress && progress('mesh', 0.92);
-    // Print layout: every part turned into its printing orientation, side by side on the bed.
-    let cursor = 0;
+    // Print layout: every part turned into its printing orientation, side by side on the bed -
+    // in several rows when one row would be wider than the bed.
+    const bedW = Math.max(60, (Array.isArray(P.bed) && +P.bed[0] > 0 ? +P.bed[0] : 220) - 10);
+    const rows = [];
+    let row = null;
     for (const p of r.parts) {
       const rot = rotationTo(p.up);
       const turned = rot ? p.m.transform(rot) : p.m;
       const bb = turned.boundingBox();
       const L = rot ? rot.slice() : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      L[12] = cursor - bb.min[0]; L[13] = -(bb.min[1] + bb.max[1]) / 2; L[14] = -bb.min[2];
       p.printSize = [bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]];
-      cursor += p.printSize[0] + 8;
+      if (!row || (row.items.length && row.w + p.printSize[0] > bedW)) { row = { w: 0, d: 0, items: [] }; rows.push(row); }
+      L[12] = row.w - bb.min[0]; L[13] = -(bb.min[1] + bb.max[1]) / 2; L[14] = -bb.min[2];
+      row.w += p.printSize[0] + 8;
+      row.d = Math.max(row.d, p.printSize[1]);
+      row.items.push(L);
       p.layout = L;
       if (rot) del(turned);
     }
-    for (const p of r.parts) p.layout[12] -= (cursor - 8) / 2;
+    let y = -(rows.reduce((a, q) => a + q.d, 0) + 8 * (rows.length - 1)) / 2;
+    for (const q of rows) {
+      for (const L of q.items) { L[12] -= (q.w - 8) / 2; L[13] += y + q.d / 2; }
+      y += q.d + 8;
+    }
     result = { ...r, params: P };
     const castVolume = r.bodies.reduce((a, b) => a + b.volume, 0);
     const printVolume = r.parts.reduce((a, b) => a + b.volume, 0);
@@ -1783,7 +1942,7 @@ export function createKernel(wasm) {
       warnings: r.warnings,
       seam: r.seam,
       undercut: r.undercut ? { fraction: r.undercut.fraction, flags: r.undercut.flags } : null,
-      band: r.band || null,
+      band: r.band || null, notches: r.notches || 0,
       seam2: r.seam2 || null,
       stats: {
         modelVolume: r.pieceVolume || model.volume(),

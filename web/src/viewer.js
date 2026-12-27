@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const COLORS = {
   model: 0xff8a3d,
-  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, D: 0xf2a65a, M: 0xff8a3d, S: 0xff8fc0, K1: 0xe8c95a, K2: 0xe8c95a,
+  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, D: 0xf2a65a, E: 0xe86a8a, F: 0x5ad1d8, G: 0xc9d65a, H: 0xa08cf0, M: 0xff8a3d, S: 0xff8fc0, K1: 0xe8c95a, K2: 0xe8c95a,
   cast: 0xff8fc0,
   undercut: 0xff3b47,
 };
@@ -132,9 +132,26 @@ export class Viewer {
     if (!seam || !this.seamVisible || !this.modelMesh || this.mode === 'print') { this.dirty = true; return; }
     this.seamPlane = new THREE.Group();
     this._seamSheet(seam);
-    if (seam2) this._seamSheet(seam2);
+    if (seam2 && seam2.fan) for (const d of seam2.fan.dirs.slice(1)) this._fanSheet(seam2.fan.at, d);
+    else if (seam2) this._seamSheet(seam2);
     this.scene.add(this.seamPlane);
     this.dirty = true;
+  }
+  /** An upright seam through the point `at` (world x, y) along the horizontal direction `d`. */
+  _fanSheet(at, d) {
+    const bb = this.modelMesh.geometry.boundingBox;
+    const size = bb.getSize(new THREE.Vector3());
+    const c = bb.getCenter(new THREE.Vector3());
+    const geo = new THREE.PlaneGeometry(Math.hypot(size.x, size.y) * 1.25 + 12, size.z * 1.25 + 12);
+    geo.rotateX(Math.PI / 2); geo.rotateZ(Math.atan2(d[1], d[0])); geo.translate(at[0], at[1], c.z);
+    this._addSheet(geo);
+  }
+  _addSheet(geo) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd23d, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+    const sheet = new THREE.Mesh(geo, mat);
+    sheet.renderOrder = 5;
+    sheet.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd23d })));
+    this.seamPlane.add(sheet);
   }
   _seamSheet(seam) {
     const bb = this.modelMesh.geometry.boundingBox;
@@ -145,11 +162,7 @@ export class Viewer {
     if (seam.axis === 'x') { geo = new THREE.PlaneGeometry(size.y * m + 12, size.z * m + 12); geo.rotateX(Math.PI / 2); geo.rotateZ(Math.PI / 2); geo.translate(seam.pos, c.y, c.z); }
     else if (seam.axis === 'y') { geo = new THREE.PlaneGeometry(size.x * m + 12, size.z * m + 12); geo.rotateX(Math.PI / 2); geo.translate(c.x, seam.pos, c.z); }
     else { geo = new THREE.PlaneGeometry(size.x * m + 12, size.y * m + 12); geo.translate(c.x, c.y, seam.pos); }
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffd23d, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-    const sheet = new THREE.Mesh(geo, mat);
-    sheet.renderOrder = 5;
-    sheet.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd23d })));
-    this.seamPlane.add(sheet);
+    this._addSheet(geo);
   }
 
   _material(color, opt = {}) {

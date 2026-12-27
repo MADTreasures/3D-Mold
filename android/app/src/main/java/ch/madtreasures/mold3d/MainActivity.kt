@@ -125,7 +125,15 @@ class MainActivity : ComponentActivity(), AndroidBridge.Host {
     // Lifecycle
     // ---------------------------------------------------------------------------------------
 
+    /**
+     * True when the page is loaded again for a session the user never left: Android rebuilt
+     * the activity, or the WebView renderer was restarted. The page then reopens its model.
+     */
+    @Volatile
+    private var sessionRestored = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        sessionRestored = savedInstanceState != null
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -457,6 +465,7 @@ class MainActivity : ComponentActivity(), AndroidBridge.Host {
             )
         } else {
             toast(getString(R.string.toast_renderer_restarted))
+            sessionRestored = true
             mainHandler.post { if (webView == null && !isFinishing && !isDestroyed) createWebView() }
         }
     }
@@ -651,6 +660,7 @@ class MainActivity : ComponentActivity(), AndroidBridge.Host {
         .put("sdkInt", Build.VERSION.SDK_INT)
         .put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
         .put("webview", webViewVersion)
+        .put("restored", sessionRestored)
         .toString()
 
     override fun takePendingImportJson(): String = imports.takePending()?.toJson().orEmpty()

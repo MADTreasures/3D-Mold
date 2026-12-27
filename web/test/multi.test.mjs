@@ -1,4 +1,4 @@
-// Three- and four-part printed molds: the parts come apart and let the casting go.
+// Printed molds of three, four, six and eight parts: the parts come apart and let the casting go.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
@@ -32,7 +32,7 @@ function collides(moving, dir, staying) {
 }
 
 for (const name of [...Object.keys(models), ...demos]) {
-  for (const n of [3, 4]) {
+  for (const n of [3, 4, 6, 8]) {
     test(`${n}-part mold comes apart: ${name}`, () => {
       for (const axis of ['x', 'y']) {
         const k = load(name);
@@ -40,6 +40,17 @@ for (const name of [...Object.keys(models), ...demos]) {
         const P = k._internals.result.parts;
         assert.equal(P.length, n, `${n} parts`);
         assert.ok(r.seam2, 'the second seam is reported');
+        if (n > 4) {
+          assert.equal(r.seam2.fan.dirs.length, n / 2, 'all seams are reported');
+          // Every part is printed standing on one of its flat outer faces.
+          const mb = Manifold.union(P.map((q) => q.m)).boundingBox();
+          for (const p of P) {
+            const a = p.up.findIndex((v) => Math.abs(v) > 0.5), pb = p.m.boundingBox();
+            assert.ok(a === 0 || a === 1, 'lies on a side face');
+            const onFace = p.up[a] > 0 ? Math.abs(pb.min[a] - mb.min[a]) : Math.abs(pb.max[a] - mb.max[a]);
+            assert.ok(onFace < 1e-6, `${name} ${axis}: part ${p.id} reaches the face it is printed on`);
+          }
+        }
         const model = k._internals.model, mv = model.volume();
         for (const p of P) assert.equal(p.m.decompose().length, 1, `${name} ${axis}: part ${p.id} is one piece`);
         for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
@@ -71,6 +82,28 @@ for (const name of [...Object.keys(models), ...demos]) {
     });
   }
 }
+
+test('print layout: many parts are set in rows that fit the bed', () => {
+  const k = load('pawn');
+  for (const bedX of [220, 120]) {
+    k.generate({ type: 'block2', make: 'direct', splitAxis: 'x', parts: 8, bed: [bedX, 220, 250] });
+    const P = k._internals.result.parts;
+    const placed = P.map((p) => p.m.transform(p.layout));
+    const all = Manifold.union(placed).boundingBox();
+    assert.ok(all.max[0] - all.min[0] <= bedX, `the rows fit a bed of ${bedX} mm (${(all.max[0] - all.min[0]).toFixed(1)})`);
+    assert.ok(Math.abs(all.min[0] + all.max[0]) < 1 && Math.abs(all.min[1] + all.max[1]) < 1, 'centred on the bed');
+    for (const m of placed) assert.ok(Math.abs(m.boundingBox().min[2]) < 1e-6, 'every part stands on the bed');
+    for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) {
+      const a = placed[i].boundingBox(), b = placed[j].boundingBox();
+      const apart = a.max[0] < b.min[0] - 1 || b.max[0] < a.min[0] - 1 || a.max[1] < b.min[1] - 1 || b.max[1] < a.min[1] - 1;
+      assert.ok(apart, `parts ${P[i].id} and ${P[j].id} keep their distance`);
+    }
+  }
+  // Two halves still lie next to each other in one row.
+  k.generate({ type: 'block2', make: 'direct', splitAxis: 'x' });
+  const H = k._internals.result.parts.map((p) => p.m.transform(p.layout).boundingBox());
+  assert.ok(Math.abs((H[0].min[1] + H[0].max[1]) - (H[1].min[1] + H[1].max[1])) < 1e-6);
+});
 
 test('more parts only where they are possible', () => {
   const k = load('bottle');

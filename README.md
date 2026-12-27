@@ -6,7 +6,7 @@ ohne Konto, ohne Upload, ohne Internet.
 Modell öffnen (STL, OBJ, 3MF) → Formtyp wählen → Druckteile als 3MF oder STL speichern oder
 direkt an den Slicer teilen.
 
-Die fertige App liegt unter [`dist/3D-Mold-1.1.0.apk`](dist/3D-Mold-1.1.0.apk).
+Die fertige App liegt unter [`dist/3D-Mold-1.2.0.apk`](dist/3D-Mold-1.2.0.apk).
 
 ## Funktionen
 
@@ -15,9 +15,10 @@ Die fertige App liegt unter [`dist/3D-Mold-1.1.0.apk`](dist/3D-Mold-1.1.0.apk).
 - **Zweiteilige Form** – zwei Hälften mit Passstiften, Einguss mit Trichter und Entlüftungen.
   Wahlweise als Gießkästen für Silikon- oder Gipshälften oder als direkt gedruckte Form
   (optional mit Schraubenlöchern).
-- **Drei- und vierteilige Form** – direkt gedruckt, mit zweiter Naht durch den Einguss. Die
-  Teile ziehen schräg nach außen ab; die Hinterschnitt-Analyse rechnet mit genau diesen
-  Richtungen.
+- **Form aus 3, 4, 6 oder 8 Teilen** – direkt gedruckt. Alle Nähte laufen durch den Einguss,
+  bei 6 und 8 Teilen stehen die Teile wie Tortenstücke darum. Jedes Teil zieht in seiner
+  eigenen Richtung nach außen ab; die Hinterschnitt-Analyse rechnet mit genau diesen
+  Richtungen, die Passungen sind entsprechend abgeflacht.
 - **Form mit Kern** – für Vasen, Töpfe und Becher: zwei Formhälften plus ein gedruckter Kern,
   der den Innenraum freihält und sich nach dem Guss herausziehen lässt.
 - **Hüllform** – dünne Silikonhaut mit gedrucktem Stützmantel, Bodenplatte und Urmodell.
@@ -32,6 +33,8 @@ Die fertige App liegt unter [`dist/3D-Mold-1.1.0.apk`](dist/3D-Mold-1.1.0.apk).
 - **Hinterschnitte füllen**: das Gussteil wird so weit aufgefüllt, dass es garantiert aus der
   starren Form kommt – mit einstellbarer Entformungsschräge. Die App nennt den Volumenzuwachs.
 - **Gummibandnuten** rund um die Form, mit Angabe der nötigen Bandlänge.
+- **Hebelkerben** an den Nähten gedruckter Formen: ein flacher Schraubendreher drückt die
+  Teile nach dem Aushärten auseinander.
 
 **Mehr aus einem Guss**
 
@@ -63,12 +66,15 @@ Die fertige App liegt unter [`dist/3D-Mold-1.1.0.apk`](dist/3D-Mold-1.1.0.apk).
 
 **Ausgabe**
 
-- 3MF (alle Teile in einer Datei) oder STL als ZIP, auf Wunsch bereits in Drucklage.
+- 3MF (alle Teile in einer Datei) oder STL als ZIP, auf Wunsch bereits in Drucklage und in
+  Reihen angeordnet, die auf das Druckbett passen.
 - Prüfung gegen den Bauraum des Druckers.
 - Mengenrechner: Silikon bzw. Gips in ml und g inklusive Reserve und Mischverhältnis,
   Filamentbedarf.
 - 3D-Ansicht mit Explosionsdarstellung, Schnitt, Trennebene und Ansicht der Druckteile.
 - Deutsch und Englisch.
+- Baut Android die App im Hintergrund neu auf, kommt sie mit Modell, Lage und Einstellungen
+  zurück.
 
 ## Aufbau
 
@@ -117,7 +123,7 @@ in seiner Zugrichtung abziehen, ohne an Guss, Silikon, Bodenplatte oder der ande
 hängen zu bleiben.
 
 `test/fill.test.mjs`, `test/multi.test.mjs` und `test/core.test.mjs` tun dasselbe für gefüllte
-Hinterschnitte, drei- und vierteilige Formen und Formen mit Kern: jedes Teil wird in seiner
+Hinterschnitte, Formen aus drei bis acht Teilen und Formen mit Kern: jedes Teil wird in seiner
 Zugrichtung verschoben und darf dabei nirgends anstoßen.
 
 ## Installation auf dem Gerät

@@ -324,7 +324,8 @@ test('several copies in one mold: every copy gets its cavity, channel and vents'
   assert.ok(Math.abs(st.volume - 6 * one.volume) / st.volume < 1e-6, 'six times the volume');
   assert.ok(Math.abs(st.size[0] - (3 * one.size[0] + 2 * 6)) < 1e-3 && Math.abs(st.size[1] - (2 * one.size[1] + 6)) < 1e-3, `grid size ${st.size}`);
   // Horizontal seam: all six cavities are open to the outside through their own channel.
-  const r = k.generate({ type: 'block2', make: 'direct', splitAxis: 'z', ventCount: 1, bands: false });
+  // (Grooves and pry notches are pockets on the outside; they are left out to count the cavities.)
+  const r = k.generate({ type: 'block2', make: 'direct', splitAxis: 'z', ventCount: 1, bands: false, pry: false });
   assert.equal(r.warnings.filter((w) => w.code === 'body_no_sprue' || w.code === 'body_enclosed').length, 0);
   const P = k._internals.result.parts;
   const whole = P[0].m.add(P[1].m);

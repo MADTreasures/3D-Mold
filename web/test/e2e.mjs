@@ -129,8 +129,22 @@ try {
   assert.match(await page.textContent('#live-stats'), /Gummibänder/);
   assert.equal(await page.locator('#live-parts .part').count(), 4);
   await page.tap('#tabs [data-tab="mold"]');
-  await regen(() => page.tap('.seg button[data-v="2"]'));
   step('four-part printed mold: ' + info.parts.join(', '));
+
+  // --- eight parts stand around the pouring channel like slices of a cake
+  await regen(() => page.tap('.seg button[data-v="8"]'));
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), fan: window.__mold.S.result.seam2.fan, uc: window.__mold.S.result.undercut.fraction }));
+  assert.deepEqual(info.parts, 'ABCDEFGH'.split('').map((c) => 'segment' + c));
+  assert.equal(info.fan.dirs.length, 4);
+  assert.match(await page.textContent('#panel'), /Tortenstücke/);
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 55; e.dispatchEvent(new Event('input')); });
+  await shot('09b2-eight-parts');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 0; e.dispatchEvent(new Event('input')); });
+  await page.tap('#seg-mode button[data-v="print"]');
+  await shot('09b3-eight-parts-print');
+  await page.tap('#seg-mode button[data-v="assembly"]');
+  await regen(() => page.tap('.seg button[data-v="2"]'));
+  step('eight-part printed mold, undercut ' + (info.uc * 100).toFixed(1) + ' %');
 
   // --- rigid mold with undercuts: filling them makes it release
   await regen(() => page.tap('.seg button[data-v="z"]'));
@@ -300,7 +314,7 @@ try {
     const files = {};
     window.__saved = files;
     window.AndroidBridge = {
-      getAppInfo: () => JSON.stringify({ versionName: '9.9.9', versionCode: 1, sdkInt: 36 }),
+      getAppInfo: () => JSON.stringify({ versionName: '9.9.9', versionCode: 1, sdkInt: 36, restored: localStorage.getItem('__rebuilt') === '1' }),
       getPendingImport: () => '',
       saveBegin: (name, mime) => { const id = 'id' + Object.keys(files).length; files[id] = { name, mime, chunks: [], action: null }; return id; },
       saveChunk: (id, b64) => { files[id].chunks.push(b64); },
@@ -319,6 +333,47 @@ try {
   assert.equal(savedFile.first, 'PK');
   assert.ok(savedFile.b64 > 10000);
   step(`native bridge save: ${savedFile.name}, ${savedFile.b64} bytes in ${savedFile.chunks} chunk(s)`);
+
+  // --- Android rebuilt the app under the user: the session comes back by itself
+  const ready2 = () => page2.waitForFunction(() => window.__mold && window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  await page2.evaluate(() => { const m = window.__mold; m.S.result = null; m.S.scalePct = 120; m.S.rot = [1, 0, 0, 0, 0, -1, 0, 1, 0]; m.S.params.wall = 9; return m.applyPlacement(); });
+  await ready2();
+  await page2.waitForTimeout(400);
+  const before = await page2.evaluate(() => ({ size: window.__mold.S.model.size, name: window.__mold.S.fileName }));
+  await page2.evaluate(() => localStorage.setItem('__rebuilt', '1'));
+  await page2.reload();
+  await ready2();
+  let back = await page2.evaluate(() => ({ size: window.__mold.S.model.size, name: window.__mold.S.fileName, scale: window.__mold.S.scalePct, wall: window.__mold.S.params.wall, welcome: document.getElementById('welcome').hidden }));
+  assert.equal(back.name, before.name);
+  assert.ok(back.welcome, 'no detour over the welcome page');
+  assert.equal(back.scale, 120);
+  assert.equal(back.wall, 9);
+  assert.ok(back.size.every((v, i) => Math.abs(v - before.size[i]) < 0.01), 'placed as it was left: ' + back.size);
+  // ... a file as well
+  const tetra = [[0, 0, 0], [30, 0, 0], [0, 30, 0], [0, 0, 30]];
+  await page2.evaluate((v) => {
+    const tris = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
+    let txt = 'solid t\n';
+    for (const f of tris) { txt += 'facet normal 0 0 0\nouter loop\n'; for (const i of f) txt += `vertex ${v[i].join(' ')}\n`; txt += 'endloop\nendfacet\n'; }
+    txt += 'endsolid t\n';
+    window.__mold.S.result = null;
+    return window.__mold.loadBlob(new Blob([txt]), 'keil.stl');
+  }, tetra);
+  await page2.waitForFunction(() => window.__mold.S.fileName === 'keil.stl');
+  await ready2();
+  await page2.waitForTimeout(600);
+  await page2.reload();
+  await ready2();
+  back = await page2.evaluate(() => ({ name: window.__mold.S.fileName, tris: window.__mold.S.model.triangles }));
+  assert.equal(back.name, 'keil.stl');
+  assert.equal(back.tris, 4);
+  // ... but an ordinary start begins at the welcome page
+  await page2.evaluate(() => localStorage.removeItem('__rebuilt'));
+  await page2.reload();
+  await page2.waitForSelector('#welcome-recent');
+  assert.equal(await page2.evaluate(() => !!window.__mold.S.model), false);
+  assert.equal(await page2.evaluate(() => localStorage.getItem('mold3d.open.v1')), null);
+  step('session restored after a rebuild: example and file, placement and settings kept');
 
   // --- tablet / landscape layout
   const wide = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: scale, locale: 'de-CH' });

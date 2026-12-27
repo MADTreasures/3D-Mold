@@ -25,6 +25,7 @@ export const DEFAULT_PARAMS = {
   toolWall: 2.4,           // printed wall of casting boxes
   toolFloor: 2.4,
   bands: true,             // grooves for rubber bands around rigid molds and jackets
+  pry: true,               // notches on the seams of printed molds for prying the parts apart
   clamps: false,           // shell type: printed clamps over the closed jacket
   bolts: false,
   boltD: 4.3,

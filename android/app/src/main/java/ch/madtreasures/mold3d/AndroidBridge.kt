@@ -25,7 +25,7 @@ internal class AndroidBridge(private val host: Host) {
         fun setKeepScreenOn(on: Boolean)
     }
 
-    /** `{"versionName":"1.0.0","versionCode":1,"sdkInt":34,"device":"..","webview":".."}` */
+    /** `{"versionName":"1.2.0","versionCode":3,"sdkInt":34,"device":"..","webview":"..","restored":false}` */
     @JavascriptInterface
     fun getAppInfo(): String = guarded("getAppInfo", "{}") { host.appInfoJson() }
 

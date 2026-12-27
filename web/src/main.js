@@ -6,7 +6,7 @@ import { DEFAULT_PARAMS } from './core/params.js';
 import { rememberModel, lastModel, forgetModel } from './store.js';
 import { guide } from './guide.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ helpers
@@ -42,7 +42,7 @@ const ROT90 = {
 };
 const DEMOS = ['pawn', 'heart', 'gem', 'pot', 'candle'];
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4 };
-const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', D: '#f2a65a', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0', K1: '#e8c95a', K2: '#e8c95a' };
+const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', D: '#f2a65a', E: '#e86a8a', F: '#5ad1d8', G: '#c9d65a', H: '#a08cf0', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0', K1: '#e8c95a', K2: '#e8c95a' };
 
 // ------------------------------------------------------------------ state
 const LS_KEY = 'mold3d.settings.v1';
@@ -63,8 +63,13 @@ const S = {
 function persist() {
   try { localStorage.setItem(LS_KEY, JSON.stringify({ params: S.params, bed: S.bed, format: S.exp.format, printOrient: S.exp.printOrient, dens: S.dens, mix: S.mix,
     copyGap: S.copyGap, shrink: S.shrink,
-    place: { name: S.fileName, unit: S.unit, scalePct: S.scalePct, rot: S.rot, seamChosen: S.seamChosen, copies: S.copies } })); } catch (e) { /* private mode */ }
+    place: { name: S.fileName, demo: S.source && S.source.demo || null, unit: S.unit, scalePct: S.scalePct, rot: S.rot, seamChosen: S.seamChosen, copies: S.copies } })); } catch (e) { /* private mode */ }
 }
+
+// Which model is open, so the session can be picked up when Android rebuilds the app under the user.
+const OPEN_KEY = 'mold3d.open.v1';
+function markOpen(o) { try { if (o) localStorage.setItem(OPEN_KEY, JSON.stringify(o)); else localStorage.removeItem(OPEN_KEY); } catch (e) { /* private mode */ } }
+function openMark() { try { return JSON.parse(localStorage.getItem(OPEN_KEY) || 'null'); } catch (e) { return null; } }
 
 // ------------------------------------------------------------------ worker
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -172,6 +177,7 @@ async function loadBlob(blob, name, opt = {}) {
     S.source = { blob, name };
     const pl = opt.restored ? loadSettings().place : null;
     onModelLoaded(st, name, pl && pl.name === name ? pl : null);
+    markOpen({ file: name });
     if (!opt.restored) rememberModel(name, blob).then(() => { S.last = null; });
   } catch (err) {
     toastError(err);
@@ -180,20 +186,29 @@ async function loadBlob(blob, name, opt = {}) {
   } finally { end(); }
 }
 function loadBuffer(buffer, name) { return loadBlob(new Blob([buffer]), name); }
-async function loadDemo(kind) {
+async function loadDemo(kind, opt = {}) {
   begin(t('loading'));
   try {
-    const st = await call('loadDemo', { kind, name: t('demo_' + kind) });
-    S.source = { demo: kind, name: t('demo_' + kind) };
-    // The examples show what they are meant for.
-    S.params.core = kind === 'pot'; S.params.wick = kind === 'candle';
-    if (kind === 'pot') Object.assign(S.params, { type: 'block2', make: 'direct', parts: 2 });
-    if (kind === 'candle') Object.assign(S.params, { type: 'block2', make: 'silicone' });
-    onModelLoaded(st, t('demo_' + kind));
+    const name = t('demo_' + kind);
+    const st = await call('loadDemo', { kind, name });
+    S.source = { demo: kind, name };
+    if (opt.restored) {
+      // Picked up again: settings and placement stay the way they were left.
+      const pl = loadSettings().place;
+      onModelLoaded(st, name, pl && pl.demo === kind ? pl : null);
+    } else {
+      // The examples show what they are meant for.
+      S.params.core = kind === 'pot'; S.params.wick = kind === 'candle';
+      if (kind === 'pot') Object.assign(S.params, { type: 'block2', make: 'direct', parts: 2 });
+      if (kind === 'candle') Object.assign(S.params, { type: 'block2', make: 'silicone' });
+      onModelLoaded(st, name);
+    }
+    markOpen({ demo: kind });
   } catch (err) { toastError(err); } finally { end(); }
 }
 function backToWelcome() {
   S.model = null; S.result = null; S.genError = null; S.source = null;
+  markOpen(null);
   viewer.setResult(null); viewer.setModel(null);
   $('welcome').hidden = false; $('sheet').hidden = true; $('viewtools').hidden = true; $('viewtop').hidden = true;
   $('app').classList.add('nosheet');
@@ -282,7 +297,7 @@ async function runGenerate() {
   genRunning = true;
   begin(t('computing'));
   try {
-    const params = { ...S.params };
+    const params = { ...S.params, bed: S.bed };
     if (params.type === 'shell' && params.splitAxis === 'z') params.splitAxis = 'x';
     const r = await call('generate', { params }, [], (p) => setStatus(t('computing') + ' · ' + t('stage_' + p.stage), p.f));
     S.result = r; S.genError = null;
@@ -456,13 +471,13 @@ function moldPanel() {
   const multi = P.type === 'block2' && P.make === 'direct' && P.parts > 2;
   if (P.type === 'block2' && P.make === 'direct') {
     out.push(group(t('parts_n'),
-      seg([2, 3, 4].map((v) => ({ v, label: String(v) })), [3, 4].includes(P.parts) ? P.parts : 2, (v) => {
+      seg([2, 3, 4, 6, 8].map((v) => ({ v, label: String(v) })), [3, 4, 6, 8].includes(P.parts) ? P.parts : 2, (v) => {
         P.parts = v; S.needFit = true;
         if (v > 2 && P.splitAxis === 'z') P.splitAxis = 'x';
         renderPanel(); scheduleGenerate(0);
       }),
-      multi ? field(t('seam2_pos'), 'split2Pos', -100, 100, 1, '%', { get: () => Math.round((P.split2Pos || 0) * 100), set: (v) => { P.split2Pos = v / 100; } }) : null,
-      h('p', { class: 'hint' }, t(multi ? 'parts_hint_multi' : 'parts_hint'))));
+      multi ? field(t(P.parts > 4 ? 'axis_pos' : 'seam2_pos'), 'split2Pos', -100, 100, 1, '%', { get: () => Math.round((P.split2Pos || 0) * 100), set: (v) => { P.split2Pos = v / 100; } }) : null,
+      h('p', { class: 'hint' }, t(!multi ? 'parts_hint' : P.parts > 4 ? 'parts_hint_fan' : 'parts_hint_multi'))));
     if (!multi) {
       out.push(group(t('core'),
         toggleRow(t('core_on'), !!P.core, (v) => {
@@ -519,7 +534,9 @@ function detailsPanel() {
     }
     if (P.make !== 'silicone') {
       out.push(group(t('closure'), toggleRow(t('bands'), P.bands !== false, (v) => { P.bands = v; scheduleGenerate(0); }),
-        h('p', { class: 'hint' }, t('bands_hint'))));
+        h('p', { class: 'hint' }, t('bands_hint')),
+        P.make === 'direct' ? toggleRow(t('pry'), P.pry !== false, (v) => { P.pry = v; scheduleGenerate(0); }) : null,
+        P.make === 'direct' ? h('p', { class: 'hint' }, t('pry_hint')) : null));
     }
     out.push(wickGroup());
   }
@@ -552,7 +569,7 @@ function detailsPanel() {
 
 function exportPanel() {
   const fmt = seg([{ v: '3mf', label: t('fmt_3mf') }, { v: 'stl-zip', label: t('fmt_stl') }], S.exp.format, (v) => { S.exp.format = v; persist(); });
-  const bedBox = (i) => numBox(S.bed[i], '', (v) => { S.bed[i] = v; persist(); viewer.setBed(S.bed); updateLive(); }, { min: 50, max: 2000 });
+  const bedBox = (i) => numBox(S.bed[i], '', (v) => { S.bed[i] = v; persist(); viewer.setBed(S.bed); updateLive(); if (i === 0) scheduleGenerate(); }, { min: 50, max: 2000 });
   const buttons = h('div', { class: 'btnrow', style: 'margin-top:14px' },
     h('button', { class: 'btn primary big', id: 'btn-save', type: 'button', onclick: () => doExport('save') }, t('save')),
     isNative || navigator.share ? h('button', { class: 'btn big', id: 'btn-share', type: 'button', onclick: () => doExport('share') }, t('share')) : null);
@@ -877,11 +894,21 @@ setBackHandler(() => {
   if (!$('menu').hidden) { closeMenu(); return true; }
   // With a model open, the first press only warns: leaving closes the session.
   if (S.model && Date.now() - backAt > 2600) { backAt = Date.now(); toast(t('back_again'), '', 2400); return true; }
+  markOpen(null); // the user leaves: the next start begins at the welcome page
   return false;
 });
 
-// Offer the model from the last session again.
-lastModel().then((l) => { if (l && !S.model) { S.last = l; renderWelcome(); } });
+// Offer the model from the last session again - or reopen it right away when Android rebuilt
+// the app under the user (system event, memory pressure, restarted WebView).
+const rebuilt = !!(appInfo() || {}).restored;
+const resume = rebuilt ? openMark() : null;
+if (!rebuilt) markOpen(null);
+lastModel().then((l) => {
+  if (S.model) return;
+  if (resume && resume.demo && DEMOS.includes(resume.demo)) { loadDemo(resume.demo, { restored: true }); return; }
+  if (resume && resume.file && l && l.name === resume.file) { loadBlob(l.blob, l.name, { restored: true }); return; }
+  if (l) { S.last = l; renderWelcome(); }
+});
 
 // Warm up the geometry engine so the first model loads without delay.
 call('init', {}).then(() => {
