@@ -6,7 +6,7 @@ import { DEFAULT_PARAMS } from './core/params.js';
 import { rememberModel, lastModel, forgetModel } from './store.js';
 import { guide } from './guide.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ helpers
@@ -42,7 +42,7 @@ const ROT90 = {
 };
 const DEMOS = ['pawn', 'heart', 'gem', 'pot', 'candle'];
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4 };
-const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', D: '#f2a65a', E: '#e86a8a', F: '#5ad1d8', G: '#c9d65a', H: '#a08cf0', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0', K1: '#e8c95a', K2: '#e8c95a' };
+const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', D: '#f2a65a', E: '#e86a8a', F: '#5ad1d8', G: '#c9d65a', H: '#a08cf0', I: '#d9a05a', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0', K1: '#e8c95a', K2: '#e8c95a' };
 
 // ------------------------------------------------------------------ state
 const LS_KEY = 'mold3d.settings.v1';
@@ -471,7 +471,7 @@ function moldPanel() {
   const multi = P.type === 'block2' && P.make === 'direct' && P.parts > 2;
   if (P.type === 'block2' && P.make === 'direct') {
     out.push(group(t('parts_n'),
-      seg([2, 3, 4, 6, 8].map((v) => ({ v, label: String(v) })), [3, 4, 6, 8].includes(P.parts) ? P.parts : 2, (v) => {
+      seg([2, 3, 4, 5, 6, 7, 8, 9].map((v) => ({ v, label: String(v) })), P.parts >= 3 && P.parts <= 9 ? P.parts : 2, (v) => {
         P.parts = v; S.needFit = true;
         if (v > 2 && P.splitAxis === 'z') P.splitAxis = 'x';
         renderPanel(); scheduleGenerate(0);

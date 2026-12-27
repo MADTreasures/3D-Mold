@@ -32,7 +32,7 @@ function collides(moving, dir, staying) {
 }
 
 for (const name of [...Object.keys(models), ...demos]) {
-  for (const n of [3, 4, 6, 8]) {
+  for (const n of [3, 4, 5, 6, 7, 8, 9]) {
     test(`${n}-part mold comes apart: ${name}`, () => {
       for (const axis of ['x', 'y']) {
         const k = load(name);
@@ -41,7 +41,7 @@ for (const name of [...Object.keys(models), ...demos]) {
         assert.equal(P.length, n, `${n} parts`);
         assert.ok(r.seam2, 'the second seam is reported');
         if (n > 4) {
-          assert.equal(r.seam2.fan.dirs.length, n / 2, 'all seams are reported');
+          assert.equal(r.seam2.fan.rays.length, n - 2, 'all seams are reported');
           // Every part is printed standing on one of its flat outer faces.
           const mb = Manifold.union(P.map((q) => q.m)).boundingBox();
           for (const p of P) {

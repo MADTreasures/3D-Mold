@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const COLORS = {
   model: 0xff8a3d,
-  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, D: 0xf2a65a, E: 0xe86a8a, F: 0x5ad1d8, G: 0xc9d65a, H: 0xa08cf0, M: 0xff8a3d, S: 0xff8fc0, K1: 0xe8c95a, K2: 0xe8c95a,
+  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, D: 0xf2a65a, E: 0xe86a8a, F: 0x5ad1d8, G: 0xc9d65a, H: 0xa08cf0, I: 0xd9a05a, M: 0xff8a3d, S: 0xff8fc0, K1: 0xe8c95a, K2: 0xe8c95a,
   cast: 0xff8fc0,
   undercut: 0xff3b47,
 };
@@ -132,17 +132,19 @@ export class Viewer {
     if (!seam || !this.seamVisible || !this.modelMesh || this.mode === 'print') { this.dirty = true; return; }
     this.seamPlane = new THREE.Group();
     this._seamSheet(seam);
-    if (seam2 && seam2.fan) for (const d of seam2.fan.dirs.slice(1)) this._fanSheet(seam2.fan.at, d);
+    if (seam2 && seam2.fan) for (const d of seam2.fan.rays) this._fanSheet(seam2.fan.at, d);
     else if (seam2) this._seamSheet(seam2);
     this.scene.add(this.seamPlane);
     this.dirty = true;
   }
-  /** An upright seam through the point `at` (world x, y) along the horizontal direction `d`. */
+  /** An upright seam from the point `at` (world x, y) outwards in the horizontal direction `d`. */
   _fanSheet(at, d) {
     const bb = this.modelMesh.geometry.boundingBox;
     const size = bb.getSize(new THREE.Vector3());
     const c = bb.getCenter(new THREE.Vector3());
-    const geo = new THREE.PlaneGeometry(Math.hypot(size.x, size.y) * 1.25 + 12, size.z * 1.25 + 12);
+    const len = Math.hypot(size.x, size.y) * 0.625 + 6;
+    const geo = new THREE.PlaneGeometry(len, size.z * 1.25 + 12);
+    geo.translate(len / 2, 0, 0);
     geo.rotateX(Math.PI / 2); geo.rotateZ(Math.atan2(d[1], d[0])); geo.translate(at[0], at[1], c.z);
     this._addSheet(geo);
   }

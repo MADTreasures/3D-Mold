@@ -15,7 +15,7 @@ import { writeSTL } from '../src/core/meshio.js';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(new URL(import.meta.url).pathname);
-const apkPath = path.resolve(process.argv[2] || path.join(here, '../../dist/3D-Mold-1.2.0.apk'));
+const apkPath = path.resolve(process.argv[2] || path.join(here, '../../dist/3D-Mold-1.3.0.apk'));
 const shots = process.argv[3] ? path.resolve(process.argv[3]) : null;
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -83,7 +83,7 @@ try {
     const files = {}; const queue = [];
     window.__saved = files; window.__queue = queue; window.__screenOn = [];
     window.AndroidBridge = {
-      getAppInfo: () => JSON.stringify({ versionName: '1.2.0', versionCode: 3, sdkInt: 34, webView: 'test' }),
+      getAppInfo: () => JSON.stringify({ versionName: '1.3.0', versionCode: 4, sdkInt: 34, webView: 'test' }),
       getPendingImport: () => (queue.length ? JSON.stringify(queue.shift()) : ''),
       saveBegin: (name, mime) => { const id = 's' + (Object.keys(files).length + 1); files[id] = { name, mime, chunks: [], action: null }; return id; },
       saveChunk: (id, b64) => { files[id].chunks.push(b64); return true; },

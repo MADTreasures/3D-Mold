@@ -421,7 +421,7 @@ export function createKernel(wasm) {
    * wedge leaves along its bisector `pulls[i]`, so the faces of the model inside it have to be
    * seen from that side.
    */
-  function undercutWedges(axis, pulls, pos) {
+  function undercutWedges(axis, pulls, pos, halves) {
     const { vp, tv } = modelArrays;
     const nT = tv.length / 3;
     const flags = new Uint8Array(nT);
@@ -437,14 +437,18 @@ export function createKernel(wasm) {
       }
       const V = visibilityOf({ vp: rp, tv }, { min, max }, 'x');
       if (!cen) {
-        // Which wedge a face belongs to: the one whose bisector is nearest to it.
+        // Which wedge a face belongs to: the one it lies in (angle to the bisector within half the wedge).
         area = V.area; areaAll = V.areaAll;
         cen = new Float32Array(nT * 2);
         for (let t = 0; t < nT; t++) {
           const a = tv[t * 3] * 3, b = tv[t * 3 + 1] * 3, c = tv[t * 3 + 2] * 3;
           const cx = (vp[a] + vp[b] + vp[c]) / 3 - axis[0], cy = (vp[a + 1] + vp[b + 1] + vp[c + 1]) / 3 - axis[1];
-          let best = -Infinity, at = 0;
-          for (let j = 0; j < pulls.length; j++) { const d = cx * pulls[j][0] + cy * pulls[j][1]; if (d > best) { best = d; at = j; } }
+          const rr = Math.hypot(cx, cy) || 1;
+          let best = Infinity, at = 0;
+          for (let j = 0; j < pulls.length; j++) {
+            const d = Math.acos(Math.max(-1, Math.min(1, (cx * pulls[j][0] + cy * pulls[j][1]) / rr))) - halves[j];
+            if (d < best) { best = d; at = j; }
+          }
           owner[t] = at;
         }
       }
@@ -975,8 +979,11 @@ export function createKernel(wasm) {
     const multi = vertical && P.make === 'direct' && P.parts > 2 ? P.parts : 2;
     // Number of seam planes through the pouring axis and the flank of the keys: a segment leaves
     // along the bisector of its wedge, so a key may rise no steeper than half the wedge angle.
-    const fan = multi > 4 ? multi / 2 : 2;
-    const flank = fan > 2 ? Math.tan(Math.PI / (2 * fan)) * 0.9 : 1;
+    // With an odd number of parts the half beyond the first seam has one wedge more.
+    const cntU = Math.ceil(multi / 2), cntL = Math.floor(multi / 2);
+    const fan = Math.max(2, cntU);
+    const flankOf = (cnt) => (cnt > 2 ? Math.tan(Math.PI / (2 * cnt)) * 0.9 : 1);
+    const flank = flankOf(fan); // first seam: the narrowest wedge next to it decides
     let x2 = (bb.min[0] + bb.max[0]) / 2 + clamp(P.split2Pos, -1, 1) * (bb.max[0] - bb.min[0]) / 2 * 0.9;
     const full = Math.PI * r0 * r0;
     const ventGap = Math.max(P.ventD * 4, 6);
@@ -1255,8 +1262,8 @@ export function createKernel(wasm) {
     if (P.pry && P.make === 'direct') {
       const nh = 2, nd = clamp(wall * 0.4, 1.5, 3.5), w = clamp(fanH * 0.22, 5, 12);
       const planes = [[0, 1], [0, -1]];
-      if (multi === 3) planes.push([Math.PI / 2, 1]);
-      else if (multi > 3) for (let k = 1; k < fan; k++) planes.push([k * Math.PI / fan, 1], [k * Math.PI / fan, -1]);
+      for (let k = 1; k < cntU; k++) planes.push([k * Math.PI / cntU, 1]);
+      for (let k = 1; k < cntL; k++) planes.push([k * Math.PI / cntL, -1]);
       const cutters = [];
       for (const [phi, sgn] of planes) {
         const d = [sgn * Math.cos(phi), sgn * Math.sin(phi)];
@@ -1315,7 +1322,7 @@ export function createKernel(wasm) {
       }
     }
     // --- further seams through the pouring axis: the upper half (three parts) or both halves are
-    // divided into wedges. Plane k stands at k * 180 / fan degrees to the first seam.
+    // divided into wedges. In a half of n wedges seam k stands at k * 180 / n degrees to the first seam.
     let segments = null;
     if (multi > 2) {
       const kr = fanKeyR, ys = fanKeyY, withKeys = fanKeys;
@@ -1334,11 +1341,12 @@ export function createKernel(wasm) {
         return FACE_IN[len.indexOf(Math.max(...len))];
       };
       /** Divides one half (sgn +1: beyond the first seam, -1: before it) into its wedges. */
-      const divide = (half, sgn) => {
+      const divide = (half, sgn, cnt) => {
         const out = [];
         let rest = half;
-        for (let k = 1; k < fan; k++) {
-          const phi = k * Math.PI / fan;
+        const fl = flankOf(cnt);
+        for (let k = 1; k < cnt; k++) {
+          const phi = k * Math.PI / cnt;
           const n = [-Math.sin(phi), 0, Math.cos(phi)];
           const [pos_, neg_] = rest.splitByPlane(n, n[0] * x2 + n[2] * seam);
           // Beyond the first seam the wedge that is cut off lies behind the plane, before it in front.
@@ -1352,7 +1360,7 @@ export function createKernel(wasm) {
             const tk = e.t - wall / 2 / e.comp;
             const pins = [], sockets = [];
             for (const y of ys) {
-              const [pin, socket] = keySolids(s, 'bevel', 0, 0, 0, kr, P.clearance, +1, flank);
+              const [pin, socket] = keySolids(s, 'bevel', 0, 0, 0, kr, P.clearance, +1, fl);
               const put = (m) => s.t(s.t(m.rotate([0, -phi * 180 / Math.PI, 0])).translate([x2 + d[0] * tk, y, seam + d[1] * tk]));
               pins.push(put(pin)); sockets.push(put(socket));
             }
@@ -1365,12 +1373,12 @@ export function createKernel(wasm) {
         }
         out.push(rest);
         return out.map((m, j) => {
-          const b0 = (sgn > 0 ? 0 : Math.PI) + j * Math.PI / fan, b1 = b0 + Math.PI / fan, b = (b0 + b1) / 2;
-          return { m, up: fan > 2 ? restFace(b0, b1) : [0, 0, -sgn], pull: [Math.cos(b), 0, Math.sin(b)] };
+          const b0 = (sgn > 0 ? 0 : Math.PI) + j * Math.PI / cnt, b1 = b0 + Math.PI / cnt, b = (b0 + b1) / 2;
+          return { m, up: cnt > 2 ? restFace(b0, b1) : [0, 0, -sgn], pull: [Math.cos(b), 0, Math.sin(b)], b0, half: Math.PI / (2 * cnt) };
         });
       };
-      segments = multi === 3 ? [{ m: lower, up: [0, 0, 1], pull: [0, 0, -1] }] : divide(lower, -1);
-      segments.push(...divide(upper, +1));
+      segments = cntL === 1 ? [{ m: lower, up: [0, 0, 1], pull: [0, 0, -1], b0: Math.PI, half: Math.PI / 2 }] : divide(lower, -1, cntL);
+      segments.push(...divide(upper, +1, cntU));
       let floating = 0;
       for (const g of segments) {
         const comps = g.m.decompose();
@@ -1509,7 +1517,7 @@ export function createKernel(wasm) {
       const parts = [], bodies = [];
       if (B.segments) {
         B.segments.forEach((g, i) => {
-          parts.push(partRecord(back(g.m), 'ABCDEFGH'[i], 'segment', applyDir(frame.inv, g.up), { pull: applyDir(frame.inv, g.pull) }));
+          parts.push(partRecord(back(g.m), 'ABCDEFGHI'[i], 'segment', applyDir(frame.inv, g.up), { pull: applyDir(frame.inv, g.pull) }));
         });
       } else if (P.make === 'direct') {
         parts.push(partRecord(back(B.lower), 'A', 'half', nrm, { pull: neg }));
@@ -1548,10 +1556,10 @@ export function createKernel(wasm) {
         if (B.segments.length > 4) {
           const axis = applyDir(frame.inv, [B.x2, 0, B.seam]);
           const pulls = B.segments.map((g) => applyDir(frame.inv, g.pull));
-          uc = undercutWedges(axis, pulls, seamWorld);
-          seam2.fan = { at: [axis[0], axis[1]], dirs: Array.from({ length: B.segments.length / 2 }, (_, k) => {
-            const phi = k * 2 * Math.PI / B.segments.length;
-            const d = applyDir(frame.inv, [Math.cos(phi), 0, Math.sin(phi)]);
+          uc = undercutWedges(axis, pulls, seamWorld, B.segments.map((g) => g.half));
+          // The further seams, each a half plane from the axis outwards (the first seam is `seam`).
+          seam2.fan = { at: [axis[0], axis[1]], rays: B.segments.filter((g) => Math.abs(Math.sin(g.b0)) > 1e-9).map((g) => {
+            const d = applyDir(frame.inv, [Math.cos(g.b0), 0, Math.sin(g.b0)]);
             return [d[0], d[1]];
           }) };
         } else uc = undercutSegments(AX[axisName], seamWorld, a2, seam2.pos, B.segments.length === 4);
@@ -1876,7 +1884,7 @@ export function createKernel(wasm) {
     P.core = !!P.core;
     P.wick = !!P.wick && P.type !== 'shell';
     P.wickD = clamp(+P.wickD || 2, 1, 6);
-    P.parts = P.type === 'block2' && P.make === 'direct' && [3, 4, 6, 8].includes(+P.parts) ? +P.parts : 2;
+    P.parts = P.type === 'block2' && P.make === 'direct' && [3, 4, 5, 6, 7, 8, 9].includes(+P.parts) ? +P.parts : 2;
     if (P.parts > 2 && P.splitAxis === 'z') P.splitAxis = 'x';
     P.split2Pos = clamp(+P.split2Pos || 0, -1, 1);
     P.clamps = !!P.clamps;

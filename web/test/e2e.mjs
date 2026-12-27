@@ -135,7 +135,7 @@ try {
   await regen(() => page.tap('.seg button[data-v="8"]'));
   info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), fan: window.__mold.S.result.seam2.fan, uc: window.__mold.S.result.undercut.fraction }));
   assert.deepEqual(info.parts, 'ABCDEFGH'.split('').map((c) => 'segment' + c));
-  assert.equal(info.fan.dirs.length, 4);
+  assert.equal(info.fan.rays.length, 6);
   assert.match(await page.textContent('#panel'), /Tortenstücke/);
   await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 55; e.dispatchEvent(new Event('input')); });
   await shot('09b2-eight-parts');
@@ -143,6 +143,16 @@ try {
   await page.tap('#seg-mode button[data-v="print"]');
   await shot('09b3-eight-parts-print');
   await page.tap('#seg-mode button[data-v="assembly"]');
+  // An odd number: two wedges before the first seam, three beyond it.
+  await regen(() => page.tap('.seg button[data-v="5"]'));
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), fan: window.__mold.S.result.seam2.fan, notches: window.__mold.S.result.notches }));
+  assert.deepEqual(info.parts, 'ABCDE'.split('').map((c) => 'segment' + c));
+  assert.equal(info.fan.rays.length, 3);
+  assert.ok(info.notches >= 4, 'pry notches on the seams');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 55; e.dispatchEvent(new Event('input')); });
+  await shot('09b4-five-parts');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 0; e.dispatchEvent(new Event('input')); });
+  await shot('09b5-five-parts-seams');
   await regen(() => page.tap('.seg button[data-v="2"]'));
   step('eight-part printed mold, undercut ' + (info.uc * 100).toFixed(1) + ' %');
 

@@ -6,7 +6,7 @@ ohne Konto, ohne Upload, ohne Internet.
 Modell öffnen (STL, OBJ, 3MF) → Formtyp wählen → Druckteile als 3MF oder STL speichern oder
 direkt an den Slicer teilen.
 
-Die fertige App liegt unter [`dist/3D-Mold-1.2.0.apk`](dist/3D-Mold-1.2.0.apk).
+Die fertige App liegt unter [`dist/3D-Mold-1.3.0.apk`](dist/3D-Mold-1.3.0.apk).
 
 ## Funktionen
 
@@ -15,7 +15,7 @@ Die fertige App liegt unter [`dist/3D-Mold-1.2.0.apk`](dist/3D-Mold-1.2.0.apk).
 - **Zweiteilige Form** – zwei Hälften mit Passstiften, Einguss mit Trichter und Entlüftungen.
   Wahlweise als Gießkästen für Silikon- oder Gipshälften oder als direkt gedruckte Form
   (optional mit Schraubenlöchern).
-- **Form aus 3, 4, 6 oder 8 Teilen** – direkt gedruckt. Alle Nähte laufen durch den Einguss,
+- **Form aus 2 bis 9 Teilen** – direkt gedruckt. Alle Nähte laufen durch den Einguss,
   bei 6 und 8 Teilen stehen die Teile wie Tortenstücke darum. Jedes Teil zieht in seiner
   eigenen Richtung nach außen ab; die Hinterschnitt-Analyse rechnet mit genau diesen
   Richtungen, die Passungen sind entsprechend abgeflacht.
@@ -123,7 +123,7 @@ in seiner Zugrichtung abziehen, ohne an Guss, Silikon, Bodenplatte oder der ande
 hängen zu bleiben.
 
 `test/fill.test.mjs`, `test/multi.test.mjs` und `test/core.test.mjs` tun dasselbe für gefüllte
-Hinterschnitte, Formen aus drei bis acht Teilen und Formen mit Kern: jedes Teil wird in seiner
+Hinterschnitte, Formen aus drei bis neun Teilen und Formen mit Kern: jedes Teil wird in seiner
 Zugrichtung verschoben und darf dabei nirgends anstoßen.
 
 ## Installation auf dem Gerät

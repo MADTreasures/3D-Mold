@@ -127,7 +127,7 @@ test('shell jacket: grooves and printed clamps', () => {
 
 // ---------------------------------------------------------------- pry notches
 test('pry notches: slots on the seams that reach the outside and leave keys, bolts and cavity alone', () => {
-  for (const [name, P] of [['bottle', { splitAxis: 'x' }], ['bottle', { splitAxis: 'z' }], ['bottle', { splitAxis: 'x', bolts: true }], ['pawn', { splitAxis: 'x', parts: 4 }], ['pawn', { splitAxis: 'y', parts: 8 }]]) {
+  for (const [name, P] of [['bottle', { splitAxis: 'x' }], ['bottle', { splitAxis: 'z' }], ['bottle', { splitAxis: 'x', bolts: true }], ['pawn', { splitAxis: 'x', parts: 4 }], ['pawn', { splitAxis: 'y', parts: 8 }], ['pawn', { splitAxis: 'x', parts: 5 }], ['pawn', { splitAxis: 'y', parts: 9 }]]) {
     const k = load(name);
     const run = (pry) => {
       const r = k.generate({ type: 'block2', make: 'direct', ventCount: 0, ...P, pry });
