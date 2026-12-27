@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">3D-Mold</string>
+    <string name="open_with_label">Create mold in 3D-Mold</string>
+    <string name="share_chooser_title">Share file</string>
+    <string name="toast_no_app_for_link">No app found to open this link</string>
+    <string name="toast_import_failed">This file could not be opened</string>
+    <string name="toast_saved">Saved: %1$s</string>
+    <string name="toast_save_failed">Saving failed: %1$s</string>
+    <string name="toast_renderer_restarted">The view ran out of memory and was restarted</string>
+    <string name="error_renderer_title">3D-Mold keeps running out of memory</string>
+    <string name="error_renderer_body">The 3D view was closed by the system several times in a row. Close other apps or use a smaller model, then try again.</string>
+    <string name="error_renderer_retry">Restart</string>
+    <string name="error_no_webview_title">Android System WebView is missing</string>
+    <string name="error_no_webview_body">3D-Mold needs the Android System WebView component. Install or enable it in the system settings, then start the app again.</string>
+</resources>

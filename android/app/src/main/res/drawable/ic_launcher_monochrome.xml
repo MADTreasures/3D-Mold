@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer: the two mold halves with cavity, sprue and pins cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M36,31 H72 A5,5 0 0 1 77,36 V51.5 H31 V36 A5,5 0 0 1 36,31 Z M41.243,51.5 A13,13 0 0 1 51.5,41.243 L49.5,31 H58.5 L56.5,41.243 A13,13 0 0 1 66.757,51.5 Z M34.7,46 a1.8,1.8 0 1 0 3.6,0 a1.8,1.8 0 1 0 -3.6,0 Z M69.7,46 a1.8,1.8 0 1 0 3.6,0 a1.8,1.8 0 1 0 -3.6,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M31,56.5 H77 V72 A5,5 0 0 1 72,77 H36 A5,5 0 0 1 31,72 Z M41.243,56.5 A13,13 0 0 0 66.757,56.5 Z M34.7,62 a1.8,1.8 0 1 0 3.6,0 a1.8,1.8 0 1 0 -3.6,0 Z M69.7,62 a1.8,1.8 0 1 0 3.6,0 a1.8,1.8 0 1 0 -3.6,0 Z" />
+</vector>

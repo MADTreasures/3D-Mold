@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Deliberately no INTERNET permission: the app is fully offline and the
+         WebView only ever loads the assets bundled in the APK. -->
+
+    <uses-feature
+        android:glEsVersion="0x00030000"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:hardwareAccelerated="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:largeHeap="true"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Mold3D"
+        tools:targetApi="36">
+
+        <!-- The WebView never talks to the network, so neither should its helpers. -->
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment|grammaticalGender"
+            android:exported="true"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- "Open with" for files that carry a recognisable 3D-model MIME type. -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="model/stl" />
+                <data android:mimeType="model/x.stl-binary" />
+                <data android:mimeType="model/x.stl-ascii" />
+                <data android:mimeType="application/sla" />
+                <data android:mimeType="application/vnd.ms-pki.stl" />
+                <data android:mimeType="model/obj" />
+                <data android:mimeType="application/x-tgif" />
+                <data android:mimeType="model/3mf" />
+                <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
+                <data android:mimeType="application/vnd.ms-3mfdocument" />
+            </intent-filter>
+
+            <!-- "Open with" for untyped binary content (mail attachments, cloud drives,
+                 messengers), where the Uri usually does not reveal the file name. -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+
+            <!-- "Open with" by file extension, whatever MIME type the sender claims.
+                 pathPattern cannot skip earlier dots in a path, hence the variants;
+                 pathSuffix does it properly on Android 12+. -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathSuffix=".stl" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.stl" />
+                <data android:pathPattern=".*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.stl" />
+                <data android:pathSuffix=".STL" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.STL" />
+                <data android:pathPattern=".*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.STL" />
+                <data android:pathSuffix=".obj" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.obj" />
+                <data android:pathPattern=".*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.obj" />
+                <data android:pathSuffix=".OBJ" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.OBJ" />
+                <data android:pathSuffix=".3mf" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.3mf" />
+                <data android:pathSuffix=".3MF" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.3MF" />
+            </intent-filter>
+
+            <!-- Same, for file Uris that come without any MIME type. -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:pathSuffix=".stl" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.stl" />
+                <data android:pathPattern=".*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.stl" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.stl" />
+                <data android:pathSuffix=".STL" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.STL" />
+                <data android:pathPattern=".*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.STL" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.STL" />
+                <data android:pathSuffix=".obj" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.obj" />
+                <data android:pathPattern=".*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.obj" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.obj" />
+                <data android:pathSuffix=".OBJ" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.OBJ" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.OBJ" />
+                <data android:pathSuffix=".3mf" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.3mf" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.3mf" />
+                <data android:pathSuffix=".3MF" tools:targetApi="s" />
+                <data android:pathPattern=".*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.3MF" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.3MF" />
+            </intent-filter>
+
+            <!-- "Share" a single model file to 3D-Mold. -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="model/*" />
+                <data android:mimeType="application/*" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

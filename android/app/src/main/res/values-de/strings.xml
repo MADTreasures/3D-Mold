@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_label">Form in 3D-Mold erstellen</string>
+    <string name="share_chooser_title">Datei teilen</string>
+    <string name="toast_no_app_for_link">Keine App gefunden, um diesen Link zu öffnen</string>
+    <string name="toast_import_failed">Diese Datei konnte nicht geöffnet werden</string>
+    <string name="toast_saved">Gespeichert: %1$s</string>
+    <string name="toast_save_failed">Speichern fehlgeschlagen: %1$s</string>
+    <string name="toast_renderer_restarted">Der Speicher war voll – die Ansicht wurde neu gestartet</string>
+    <string name="error_renderer_title">3D-Mold geht wiederholt der Speicher aus</string>
+    <string name="error_renderer_body">Die 3D-Ansicht wurde mehrmals hintereinander vom System beendet. Schliesse andere Apps oder verwende ein kleineres Modell und versuche es erneut.</string>
+    <string name="error_renderer_retry">Neu starten</string>
+    <string name="error_no_webview_title">Android System WebView fehlt</string>
+    <string name="error_no_webview_body">3D-Mold benötigt die Komponente «Android System WebView». Installiere oder aktiviere sie in den Systemeinstellungen und starte die App erneut.</string>
+</resources>

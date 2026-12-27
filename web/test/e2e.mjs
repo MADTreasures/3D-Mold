@@ -1,0 +1,239 @@
+// End-to-end test of the built app in headless Chromium (phone viewport, touch).
+// Usage: npm run build && node test/e2e.mjs [screenshotDir]
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { unzipSync, strFromU8 } from 'fflate';
+import Module from 'manifold-3d';
+import { writeSTL } from '../src/core/meshio.js';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const shots = path.resolve(process.argv[2] || 'test/shots');
+const scale = Number(process.env.SHOT_SCALE || 1);
+mkdirSync(shots, { recursive: true });
+
+// Start vite directly (not through npx) so that killing the child really stops the server.
+const server = spawn(process.execPath, [path.resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', '4173', '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+await new Promise((resolve, reject) => {
+  const to = setTimeout(() => reject(new Error('preview server did not start')), 20000);
+  server.stdout.on('data', (d) => { if (String(d).includes('4173')) { clearTimeout(to); resolve(); } });
+  server.on('exit', (c) => reject(new Error('preview exited ' + c)));
+});
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+let failed = false;
+try {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, deviceScaleFactor: scale, hasTouch: true, isMobile: true, locale: 'de-CH', acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  const shot = async (name) => { await page.waitForTimeout(350); await page.screenshot({ path: path.join(shots, name + '.png') }); };
+  const waitResult = async () => {
+    await page.waitForFunction(() => window.__mold && window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  };
+  const step = (s) => console.log('• ' + s);
+
+  await page.goto('http://127.0.0.1:4173/');
+  await page.waitForSelector('#welcome .card');
+  await shot('01-welcome');
+  step('welcome screen');
+
+  // --- demo model, default two-part silicone mold
+  await page.tap('[data-demo="pawn"]');
+  await waitResult();
+  let info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), bodies: window.__mold.S.result.bodies.length, axis: window.__mold.S.params.splitAxis, tri: window.__mold.S.model.triangles }));
+  assert.deepEqual(info.parts, ['boxA', 'boxB']);
+  assert.equal(info.bodies, 2);
+  await shot('02-model-loaded');
+  step(`demo loaded: ${info.tri} triangles, seam ${info.axis}`);
+
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 70; e.dispatchEvent(new Event('input')); });
+  await shot('03-exploded');
+  await page.tap('#seg-mode button[data-v="print"]');
+  await shot('04-print-parts');
+  await page.tap('#seg-mode button[data-v="assembly"]');
+
+  // --- mold tab: switch types and makes
+  await page.tap('#tabs [data-tab="mold"]');
+  await shot('05-tab-mold');
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.seg button[data-v="direct"]');
+  await waitResult();
+  info = await page.evaluate(() => window.__mold.S.result.parts.map((p) => p.role + p.id));
+  assert.deepEqual(info, ['halfA', 'halfB']);
+  await shot('06-direct');
+  step('direct print mold');
+
+  // --- plaster: rigid halves get a draft angle, quantities show the mix
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.seg button[data-v="plaster"]');
+  await waitResult();
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), w0: window.__mold.S.result.parts[0].printSize[0] }));
+  assert.deepEqual(info.parts, ['boxA', 'boxB']);
+  await page.tap('#tabs [data-tab="details"]');
+  assert.ok(await page.locator('text=Entformungsschräge').count() > 0, 'draft field is offered for plaster');
+  await page.tap('#tabs [data-tab="export"]');
+  assert.match(await page.textContent('#live-stats'), /Wasser/);
+  await shot('06b-plaster-quantities');
+  await page.tap('#tabs [data-tab="mold"]');
+  step('plaster mold with draft');
+
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.tcard[data-type="shell"]');
+  await waitResult();
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), ms: window.__mold.S.result.stats.ms }));
+  assert.deepEqual(info.parts, ['jacketA', 'jacketB', 'base_masterC']);
+  await shot('07-shell');
+  step(`shell mold in ${info.ms} ms`);
+
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.tcard[data-type="open1"]');
+  await waitResult();
+  await shot('08-open');
+  step('open mold');
+
+  // --- seam controls on the two-part mold
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.tcard[data-type="block2"]');
+  await waitResult();
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.seg button[data-v="z"]');
+  await waitResult();
+  const uc = await page.evaluate(() => window.__mold.S.result.undercut.fraction);
+  assert.ok(uc > 0.2, 'horizontal seam on the pawn must report undercut, got ' + uc);
+  await shot('09-seam-z-undercut');
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('#btn-autoseam');
+  await waitResult();
+  const ax = await page.evaluate(() => window.__mold.S.params.splitAxis);
+  assert.notEqual(ax, 'z');
+  step('seam: manual z reports undercut, auto picks ' + ax);
+
+  // --- details tab
+  await page.tap('#tabs [data-tab="details"]');
+  await shot('10-tab-details');
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('.seg button[data-v="cone"]');
+  await waitResult();
+
+  // --- export tab: 3MF download
+  await page.tap('#tabs [data-tab="export"]');
+  await shot('11-tab-export');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.tap('#btn-save')]);
+  const file = path.join(shots, dl.suggestedFilename());
+  await dl.saveAs(file);
+  const zip = unzipSync(new Uint8Array(readFileSync(file)));
+  const model = strFromU8(zip['3D/3dmodel.model']);
+  const objects = (model.match(/<object /g) || []).length, tris = (model.match(/<triangle /g) || []).length;
+  assert.equal(objects, 2);
+  assert.ok(tris > 1000);
+  step(`3MF export ${dl.suggestedFilename()}: ${objects} objects, ${tris} triangles`);
+
+  // --- STL zip download
+  await page.tap('.seg button[data-v="stl-zip"]');
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.tap('#btn-save')]);
+  const file2 = path.join(shots, dl2.suggestedFilename());
+  await dl2.saveAs(file2);
+  const zip2 = unzipSync(new Uint8Array(readFileSync(file2)));
+  const names = Object.keys(zip2);
+  assert.equal(names.length, 2);
+  for (const n of names) {
+    const b = zip2[n]; const count = new DataView(b.buffer, b.byteOffset).getUint32(80, true);
+    assert.equal(b.length, 84 + count * 50, n + ' is a valid binary STL');
+  }
+  step('STL zip export: ' + names.join(', '));
+
+  // --- import a real STL file through the file input (a torus made here)
+  const wasm = await Module(); wasm.setup();
+  const torus = wasm.Manifold.revolve([[[14, -6], [26, -6], [26, 6], [14, 6]]], 96).getMesh();
+  const stlPath = path.join(shots, 'torus.stl');
+  writeFileSync(stlPath, writeSTL(torus.vertProperties, torus.numProp, torus.triVerts, 'torus'));
+  await page.evaluate(() => { window.__mold.S.result = null; window.__mold.S.model = null; });
+  await page.setInputFiles('#file', stlPath);
+  await page.waitForFunction(() => window.__mold.S.model && window.__mold.S.fileName === 'torus.stl');
+  await waitResult();
+  info = await page.evaluate(() => ({ size: window.__mold.S.model.size, axis: window.__mold.S.params.splitAxis, uc: window.__mold.S.result.undercut.fraction, repair: window.__mold.S.model.info.repair }));
+  assert.equal(info.repair, 'none');
+  assert.equal(info.axis, 'z', 'torus lying flat needs a horizontal seam');
+  assert.ok(info.uc < 0.01);
+  await page.tap('#tabs [data-tab="model"]');
+  await shot('12-stl-import');
+  step(`STL import: ${info.size.map((v) => v.toFixed(1)).join(' x ')} mm, auto seam ${info.axis}`);
+
+  // --- rotate + scale
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('[data-rot="x"]');
+  await waitResult();
+  const size2 = await page.evaluate(() => window.__mold.S.model.size);
+  assert.ok(Math.abs(size2[2] - 52) < 0.5, 'rotated torus stands upright: ' + size2);
+  step('rotate: ' + size2.map((v) => v.toFixed(1)).join(' x '));
+
+  // --- lay flat brings the torus back onto its side
+  await page.evaluate(() => { window.__mold.S.result = null; });
+  await page.tap('#btn-layflat');
+  await waitResult();
+  const size3 = await page.evaluate(() => window.__mold.S.model.size);
+  assert.ok(Math.abs(size3[2] - 12) < 0.5, 'torus lies flat again: ' + size3);
+  step('lay flat: ' + size3.map((v) => v.toFixed(1)).join(' x '));
+
+  // --- language switch
+  await page.tap('#btn-menu');
+  await shot('13-menu');
+  await page.tap('#menu button:has-text("English")');
+  assert.equal(await page.textContent('#tabs [data-tab="mold"]'), 'Mold');
+  await page.tap('#btn-menu');
+  await page.tap('#menu button:has-text("Deutsch")');
+  step('language switch');
+
+  assert.deepEqual(errors, [], 'no console errors');
+
+  // --- Android bridge contract: chunked save must reassemble byte-exactly
+  const page2 = await ctx.newPage();
+  await page2.addInitScript(() => {
+    const files = {};
+    window.__saved = files;
+    window.AndroidBridge = {
+      getAppInfo: () => JSON.stringify({ versionName: '9.9.9', versionCode: 1, sdkInt: 36 }),
+      getPendingImport: () => '',
+      saveBegin: (name, mime) => { const id = 'id' + Object.keys(files).length; files[id] = { name, mime, chunks: [], action: null }; return id; },
+      saveChunk: (id, b64) => { files[id].chunks.push(b64); },
+      saveEnd: (id, action) => { files[id].action = action; setTimeout(() => window.__nativeSaveResult({ id, ok: true, message: '' }), 10); },
+      saveAbort: () => {}, haptic: () => {}, keepScreenOn: () => {},
+    };
+  });
+  await page2.goto('http://127.0.0.1:4173/');
+  await page2.tap('[data-demo="gem"]');
+  await page2.waitForFunction(() => window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  await page2.tap('#tabs [data-tab="export"]');
+  await page2.tap('#btn-share');
+  await page2.waitForFunction(() => Object.values(window.__saved).some((f) => f.action));
+  const savedFile = await page2.evaluate(() => { const f = Object.values(window.__saved)[0]; return { name: f.name, action: f.action, b64: f.chunks.map((c) => atob(c)).join('').length, first: atob(f.chunks[0]).slice(0, 2), chunks: f.chunks.length }; });
+  assert.equal(savedFile.action, 'share');
+  assert.equal(savedFile.first, 'PK');
+  assert.ok(savedFile.b64 > 10000);
+  step(`native bridge save: ${savedFile.name}, ${savedFile.b64} bytes in ${savedFile.chunks} chunk(s)`);
+
+  // --- tablet / landscape layout
+  const wide = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: scale, locale: 'de-CH' });
+  const p3 = await wide.newPage();
+  await p3.goto('http://127.0.0.1:4173/');
+  await p3.click('[data-demo="heart"]');
+  await p3.waitForFunction(() => window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  await p3.click('#tabs [data-tab="mold"]');
+  await p3.evaluate(() => { const e = document.getElementById('explode'); e.value = 60; e.dispatchEvent(new Event('input')); });
+  await p3.waitForTimeout(400);
+  await p3.screenshot({ path: path.join(shots, '14-wide.png') });
+  step('wide layout');
+  console.log('E2E OK');
+} catch (e) {
+  failed = true;
+  console.error('E2E FAILED:', e);
+} finally {
+  await browser.close();
+  server.kill();
+}
+process.exit(failed ? 1 : 0);
