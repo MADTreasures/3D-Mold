@@ -58,7 +58,7 @@ for (const [name, mk] of Object.entries(shapes)) {
 test('block2 direct: halves + cavity reproduce the block exactly', () => {
   const k = createKernel(wasm);
   k.loadMesh(meshOf(shapes.sphere()), 's.stl');
-  const P = { ...DEFAULT_PARAMS, type: 'block2', make: 'direct', splitAxis: 'z', keyType: 'none', ventCount: 0, pourD: 6, funnelD: 6 };
+  const P = { ...DEFAULT_PARAMS, type: 'block2', make: 'direct', splitAxis: 'z', keyType: 'none', ventCount: 0, pourD: 6, funnelD: 6, bands: false };
   const r = k.generate(P);
   const blockVol = (40 + 16) * (40 + 16) * (40 + 16);
   const sphereVol = shapes.sphere().volume();
@@ -313,4 +313,45 @@ test('wrong signs in the distance grid are repaired before the surface is built'
   const iso = isoSurface(grid, level);
   const vol = new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: iso.positions, triVerts: iso.indices })).volume();
   assert.ok(Math.abs(vol - 4 / 3 * Math.PI * 14 ** 3) / vol < 0.02, `offset ball volume ${vol.toFixed(0)}`);
+});
+
+test('several copies in one mold: every copy gets its cavity, channel and vents', async () => {
+  const k = createKernel(wasm);
+  k.loadMesh(meshOf(shapes.sphere()), 'ball.stl');
+  const one = k.setPlacement({});
+  const st = k.setPlacement({ copies: [3, 2], gap: 6 });
+  assert.equal(st.bodies, 6);
+  assert.ok(Math.abs(st.volume - 6 * one.volume) / st.volume < 1e-6, 'six times the volume');
+  assert.ok(Math.abs(st.size[0] - (3 * one.size[0] + 2 * 6)) < 1e-3 && Math.abs(st.size[1] - (2 * one.size[1] + 6)) < 1e-3, `grid size ${st.size}`);
+  // Horizontal seam: all six cavities are open to the outside through their own channel.
+  const r = k.generate({ type: 'block2', make: 'direct', splitAxis: 'z', ventCount: 1, bands: false });
+  assert.equal(r.warnings.filter((w) => w.code === 'body_no_sprue' || w.code === 'body_enclosed').length, 0);
+  const P = k._internals.result.parts;
+  const whole = P[0].m.add(P[1].m);
+  const bbw = whole.boundingBox();
+  const block = Manifold.cube([bbw.max[0] - bbw.min[0], bbw.max[1] - bbw.min[1], bbw.max[2] - bbw.min[2]]).translate(bbw.min);
+  let sealed = 0, open = 0;
+  for (const c of block.subtract(whole).decompose()) {
+    if (c.volume() < 50) continue;
+    if (c.boundingBox().max[2] < bbw.max[2] - 0.5) sealed++; else open++;
+  }
+  assert.equal(sealed, 0, 'no sealed cavity');
+  assert.equal(open, 6, 'six cavities reach the top');
+  // The open mold and the shell mold take the grid as well.
+  assert.equal(k.generate({ type: 'open1', make: 'silicone' }).warnings.filter((w) => w.code === 'body_enclosed').length, 0);
+  assert.ok(k.generate({ type: 'shell', splitAxis: 'y' }).parts.length >= 3);
+  // Back to a single copy.
+  assert.equal(k.setPlacement({ copies: [1, 1] }).bodies, 1);
+});
+
+test('seam suggestion takes the middle of a symmetric model whose mesh edges lie in it', async () => {
+  const k = createKernel(wasm);
+  k.loadMesh(k.demo('pot'), 'pot'); k.setPlacement({});
+  const ss = k.suggestSeam();
+  for (const o of ss.options.filter((q) => q.axis !== 'z')) assert.equal(o.splitPos, 0, `seam ${o.axis} runs through the middle`);
+  const k2 = createKernel(wasm);
+  k2.loadMesh(k2.demo('pawn'), 'pawn'); k2.setPlacement({});
+  const s2 = k2.suggestSeam();
+  assert.notEqual(s2.best, 'z');
+  assert.equal(s2.splitPos, 0);
 });

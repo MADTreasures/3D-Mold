@@ -6,7 +6,7 @@ ohne Konto, ohne Upload, ohne Internet.
 Modell öffnen (STL, OBJ, 3MF) → Formtyp wählen → Druckteile als 3MF oder STL speichern oder
 direkt an den Slicer teilen.
 
-Die fertige App liegt unter [`dist/3D-Mold-1.0.0.apk`](dist/3D-Mold-1.0.0.apk).
+Die fertige App liegt unter [`dist/3D-Mold-1.1.0.apk`](dist/3D-Mold-1.1.0.apk).
 
 ## Funktionen
 
@@ -15,11 +15,31 @@ Die fertige App liegt unter [`dist/3D-Mold-1.0.0.apk`](dist/3D-Mold-1.0.0.apk).
 - **Zweiteilige Form** – zwei Hälften mit Passstiften, Einguss mit Trichter und Entlüftungen.
   Wahlweise als Gießkästen für Silikon- oder Gipshälften oder als direkt gedruckte Form
   (optional mit Schraubenlöchern).
+- **Drei- und vierteilige Form** – direkt gedruckt, mit zweiter Naht durch den Einguss. Die
+  Teile ziehen schräg nach außen ab; die Hinterschnitt-Analyse rechnet mit genau diesen
+  Richtungen.
+- **Form mit Kern** – für Vasen, Töpfe und Becher: zwei Formhälften plus ein gedruckter Kern,
+  der den Innenraum freihält und sich nach dem Guss herausziehen lässt.
 - **Hüllform** – dünne Silikonhaut mit gedrucktem Stützmantel, Bodenplatte und Urmodell.
   Braucht deutlich weniger Silikon als ein Block. Der Stützmantel ist so gebaut, dass er sich
   immer seitlich abziehen lässt: Hinterschnitte des Modells füllt das Silikon aus. Die
-  Bodenplatte führt die Mantelhälften mit Schienen und Anschlägen.
+  Bodenplatte führt die Mantelhälften mit Schienen und Anschlägen. Auf Wunsch mit gedruckten
+  Klammern.
 - **Offene Form** – einteilig, für Reliefs und Teile mit flacher Rückseite.
+
+**Für starre Formen**
+
+- **Hinterschnitte füllen**: das Gussteil wird so weit aufgefüllt, dass es garantiert aus der
+  starren Form kommt – mit einstellbarer Entformungsschräge. Die App nennt den Volumenzuwachs.
+- **Gummibandnuten** rund um die Form, mit Angabe der nötigen Bandlänge.
+
+**Mehr aus einem Guss**
+
+- **Mehrere Kopien** des Modells in einer Form (Raster bis 8 × 8), jede mit eigenem Einguss.
+- **Schwindmaß** für Gießkeramik und Metall: das Modell wird passend vergrößert.
+- **Dochtkanal** für Kerzen.
+- **Schritt-für-Schritt-Anleitung** passend zur gewählten Form (Drucken, Abdichten, Gießen,
+  Entformen, Fehlerbilder), dazu fünf Beispielmodelle zum Ausprobieren.
 
 **Automatik**
 
@@ -39,7 +59,7 @@ Die fertige App liegt unter [`dist/3D-Mold-1.0.0.apk`](dist/3D-Mold-1.0.0.apk).
 - Import von STL (binär/ASCII), OBJ und 3MF, auch per „Öffnen mit" oder „Teilen" aus anderen Apps.
 - Reparatur undichter Netze: Verschweißen, Normalen ausrichten, Löcher schließen und – wenn
   nichts anderes hilft – Neuaufbau über ein Volumenraster.
-- Einheit (mm, cm, m, Zoll), Skalierung auf Wunschmaß, Drehen in 90°-Schritten.
+- Einheit (mm, cm, m, Zoll), Skalierung auf Wunschmaß, Drehen um beliebige Winkel.
 
 **Ausgabe**
 
@@ -95,6 +115,10 @@ npm run test:apk      # Web-Teil genau so, wie er in der fertigen APK steckt
 nicht, der Hohlraum ist dicht bis auf Einguss und Entlüftung, und jedes starre Teil lässt sich
 in seiner Zugrichtung abziehen, ohne an Guss, Silikon, Bodenplatte oder der anderen Hälfte
 hängen zu bleiben.
+
+`test/fill.test.mjs`, `test/multi.test.mjs` und `test/core.test.mjs` tun dasselbe für gefüllte
+Hinterschnitte, drei- und vierteilige Formen und Formen mit Kern: jedes Teil wird in seiner
+Zugrichtung verschoben und darf dabei nirgends anstoßen.
 
 ## Installation auf dem Gerät
 

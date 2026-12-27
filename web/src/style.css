@@ -64,7 +64,8 @@ input, select { font: inherit; color: inherit; }
 .steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
 .steps li { display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .steps b { width: 28px; height: 28px; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex: none; }
-.demo-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.demo-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.demo-row .btn { flex: 1 1 30%; }
 .demo-row .btn { padding: 0 6px; font-size: 13.5px; height: 44px; }
 .note { color: var(--muted); font-size: 12.5px; margin: 14px 0 0; }
 
@@ -158,3 +159,17 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 
 .btn.recent { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-top: 10px; text-align: left; font-weight: 500; font-size: 12.5px; color: var(--muted); }
 .btn.recent b { color: var(--text, #e8edf2); font-size: 15px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.saved-note{margin-top:10px;color:var(--ok);font-size:14px;overflow-wrap:anywhere}
+#sheet-handle{touch-action:none}
+
+#dialog .card.guide { display: flex; flex-direction: column; max-height: 100%; width: min(640px, 100%); }
+.guide-body { overflow-y: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px 12px; padding: 0 4px; }
+.guide-body h3 { margin: 14px 0 6px; font-size: 15px; color: var(--accent); }
+.guide-body ol, .guide-body ul { margin: 0; padding-left: 22px; color: #c5ced8; }
+.guide-body li { margin: 0 0 6px; line-height: 1.4; }
+.guide-note { margin: 8px 0 0 !important; padding: 8px 10px; border-radius: 8px; background: #ffffff12; }
+.guide-dl { margin: 0; }
+.guide-dl dt { font-weight: 600; margin-top: 8px; }
+.guide-dl dd { margin: 2px 0 0; color: #c5ced8; line-height: 1.4; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

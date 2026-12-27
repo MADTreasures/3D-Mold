@@ -68,7 +68,7 @@ export function parseSTL(bytes) {
         positions[p++] = dv.getFloat32(o + 40, true);
         positions[p++] = dv.getFloat32(o + 44, true);
       }
-      return { positions, indices: null, format: 'STL (binär)', unitScale: 1 };
+      return { positions, indices: null, format: 'STL', unitScale: 1 };
     }
   }
   return parseAsciiSTL(bytes);

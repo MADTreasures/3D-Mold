@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const COLORS = {
   model: 0xff8a3d,
-  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, M: 0xff8a3d, S: 0xff8fc0,
+  A: 0x5aa9e6, B: 0x6fd3a8, C: 0xb9a6f5, D: 0xf2a65a, M: 0xff8a3d, S: 0xff8fc0, K1: 0xe8c95a, K2: 0xe8c95a,
   cast: 0xff8fc0,
   undercut: 0xff3b47,
 };
@@ -123,10 +123,20 @@ export class Viewer {
   }
 
   /** seam: {axis, pos} in world coordinates; shows a translucent parting plane. */
-  showSeam(seam, visible) {
+  showSeam(seam, visible, seam2) {
     this.seamVisible = !!visible;
-    if (this.seamPlane) { this.scene.remove(this.seamPlane); this.seamPlane.geometry.dispose(); this.seamPlane.material.dispose(); this.seamPlane = null; }
+    if (this.seamPlane) {
+      this.seamPlane.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+      this.scene.remove(this.seamPlane); this.seamPlane = null;
+    }
     if (!seam || !this.seamVisible || !this.modelMesh || this.mode === 'print') { this.dirty = true; return; }
+    this.seamPlane = new THREE.Group();
+    this._seamSheet(seam);
+    if (seam2) this._seamSheet(seam2);
+    this.scene.add(this.seamPlane);
+    this.dirty = true;
+  }
+  _seamSheet(seam) {
     const bb = this.modelMesh.geometry.boundingBox;
     const size = bb.getSize(new THREE.Vector3());
     const c = bb.getCenter(new THREE.Vector3());
@@ -136,12 +146,10 @@ export class Viewer {
     else if (seam.axis === 'y') { geo = new THREE.PlaneGeometry(size.x * m + 12, size.z * m + 12); geo.rotateX(Math.PI / 2); geo.translate(c.x, seam.pos, c.z); }
     else { geo = new THREE.PlaneGeometry(size.x * m + 12, size.y * m + 12); geo.translate(c.x, c.y, seam.pos); }
     const mat = new THREE.MeshBasicMaterial({ color: 0xffd23d, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-    this.seamPlane = new THREE.Mesh(geo, mat);
-    this.seamPlane.renderOrder = 5;
-    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd23d }));
-    this.seamPlane.add(edge);
-    this.scene.add(this.seamPlane);
-    this.dirty = true;
+    const sheet = new THREE.Mesh(geo, mat);
+    sheet.renderOrder = 5;
+    sheet.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffd23d })));
+    this.seamPlane.add(sheet);
   }
 
   _material(color, opt = {}) {

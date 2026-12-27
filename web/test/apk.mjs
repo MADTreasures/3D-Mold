@@ -15,7 +15,7 @@ import { writeSTL } from '../src/core/meshio.js';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const here = path.dirname(new URL(import.meta.url).pathname);
-const apkPath = path.resolve(process.argv[2] || path.join(here, '../../dist/3D-Mold-1.0.0.apk'));
+const apkPath = path.resolve(process.argv[2] || path.join(here, '../../dist/3D-Mold-1.1.0.apk'));
 const shots = process.argv[3] ? path.resolve(process.argv[3]) : null;
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -83,7 +83,7 @@ try {
     const files = {}; const queue = [];
     window.__saved = files; window.__queue = queue; window.__screenOn = [];
     window.AndroidBridge = {
-      getAppInfo: () => JSON.stringify({ versionName: '1.0.0', versionCode: 1, sdkInt: 34, webView: 'test' }),
+      getAppInfo: () => JSON.stringify({ versionName: '1.1.0', versionCode: 2, sdkInt: 34, webView: 'test' }),
       getPendingImport: () => (queue.length ? JSON.stringify(queue.shift()) : ''),
       saveBegin: (name, mime) => { const id = 's' + (Object.keys(files).length + 1); files[id] = { name, mime, chunks: [], action: null }; return id; },
       saveChunk: (id, b64) => { files[id].chunks.push(b64); return true; },
@@ -150,8 +150,12 @@ try {
   await page.tap('#btn-menu');
   assert.equal(await page.evaluate(BACK_SCRIPT), 'handled');
   assert.equal(await page.evaluate(() => document.getElementById('menu').hidden), true);
+  // With a model open the first press only warns, the second one leaves.
+  assert.equal(await page.evaluate(BACK_SCRIPT), 'handled');
   assert.equal(await page.evaluate(BACK_SCRIPT), 'exit');
-  step('back handling');
+  // The confirmation of the save stays readable in the export tab.
+  assert.match(await page.textContent('#saved-note'), /\.3mf/);
+  step('back handling, lasting save confirmation');
 
   assert.deepEqual(blocked, [], 'the app makes no request outside its own origin');
   assert.deepEqual(errors, [], 'no console errors');

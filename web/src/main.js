@@ -4,8 +4,9 @@ import { t, num, initLang, setLang, getLang } from './i18n.js';
 import { saveFile, onNativeImport, setBackHandler, haptic, keepScreenOn, appInfo, isNative } from './native.js';
 import { DEFAULT_PARAMS } from './core/params.js';
 import { rememberModel, lastModel, forgetModel } from './store.js';
+import { guide } from './guide.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ helpers
@@ -39,8 +40,9 @@ const ROT90 = {
   y: [0, 0, 1, 0, 1, 0, -1, 0, 0],
   z: [0, -1, 0, 1, 0, 0, 0, 0, 1],
 };
+const DEMOS = ['pawn', 'heart', 'gem', 'pot', 'candle'];
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4 };
-const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0' };
+const CSS_COLORS = { model: '#ff8a3d', A: '#5aa9e6', B: '#6fd3a8', C: '#b9a6f5', D: '#f2a65a', M: '#ff8a3d', S: '#ff8fc0', cast: '#ff8fc0', K1: '#e8c95a', K2: '#e8c95a' };
 
 // ------------------------------------------------------------------ state
 const LS_KEY = 'mold3d.settings.v1';
@@ -49,7 +51,8 @@ const saved = loadSettings();
 const S = {
   model: null, result: null, genError: null, tab: 'model', fileName: '',
   params: { ...DEFAULT_PARAMS, ...(saved.params || {}) },
-  unit: 'mm', scalePct: 100, rot: I3.slice(),
+  unit: 'mm', scalePct: 100, rot: I3.slice(), rotStep: 90,
+  copies: [1, 1], copyGap: saved.copyGap > 0 ? saved.copyGap : 8, shrink: saved.shrink >= 0 && saved.shrink <= 30 ? saved.shrink : 0,
   view: { mode: 'assembly', explode: 0, section: false, undercut: false },
   bed: Array.isArray(saved.bed) && saved.bed.length === 3 ? saved.bed : [220, 220, 250],
   exp: { format: saved.format === 'stl-zip' ? 'stl-zip' : '3mf', printOrient: saved.printOrient !== false },
@@ -59,7 +62,8 @@ const S = {
 };
 function persist() {
   try { localStorage.setItem(LS_KEY, JSON.stringify({ params: S.params, bed: S.bed, format: S.exp.format, printOrient: S.exp.printOrient, dens: S.dens, mix: S.mix,
-    place: { name: S.fileName, unit: S.unit, scalePct: S.scalePct, rot: S.rot, seamChosen: S.seamChosen } })); } catch (e) { /* private mode */ }
+    copyGap: S.copyGap, shrink: S.shrink,
+    place: { name: S.fileName, unit: S.unit, scalePct: S.scalePct, rot: S.rot, seamChosen: S.seamChosen, copies: S.copies } })); } catch (e) { /* private mode */ }
 }
 
 // ------------------------------------------------------------------ worker
@@ -102,7 +106,7 @@ async function call(cmd, args, transfer = [], onProgress) {
       if (src.demo) await rawCall('loadDemo', { kind: src.demo, name: src.name });
       else { const buffer = await src.blob.arrayBuffer(); await rawCall('loadFile', { buffer, name: src.name }, [buffer]); }
       engineLost = false;
-      if (cmd !== 'place') await rawCall('place', { matrix: S.rot, scale: UNITS[S.unit] * S.scalePct / 100 });
+      if (cmd !== 'place') await rawCall('place', placeArgs());
     } catch (err) {
       backToWelcome();
       throw err && err.code ? err : { code: 'engine', fatal: true };
@@ -181,6 +185,10 @@ async function loadDemo(kind) {
   try {
     const st = await call('loadDemo', { kind, name: t('demo_' + kind) });
     S.source = { demo: kind, name: t('demo_' + kind) };
+    // The examples show what they are meant for.
+    S.params.core = kind === 'pot'; S.params.wick = kind === 'candle';
+    if (kind === 'pot') Object.assign(S.params, { type: 'block2', make: 'direct', parts: 2 });
+    if (kind === 'candle') Object.assign(S.params, { type: 'block2', make: 'silicone' });
     onModelLoaded(st, t('demo_' + kind));
   } catch (err) { toastError(err); } finally { end(); }
 }
@@ -193,11 +201,11 @@ function backToWelcome() {
   renderAll();
 }
 function onModelLoaded(st, name, pl) {
-  S.model = st; S.fileName = name; S.result = null; S.genError = null;
-  S.unit = 'mm'; S.scalePct = 100; S.rot = I3.slice(); S.seamChosen = false; S.needFit = true;
+  S.model = st; S.fileName = name; S.result = null; S.genError = null; S.savedAs = null;
+  S.unit = 'mm'; S.scalePct = 100; S.rot = I3.slice(); S.seamChosen = false; S.needFit = true; S.copies = [1, 1];
   // A model restored from the last session comes back the way it was left.
   const restore = pl && UNITS[pl.unit] && Array.isArray(pl.rot) && pl.rot.length === 9 && pl.rot.every(Number.isFinite);
-  if (restore) { S.unit = pl.unit; S.scalePct = clamp(+pl.scalePct || 100, 1, 10000); S.rot = pl.rot.slice(); S.seamChosen = !!pl.seamChosen; }
+  if (restore) { S.unit = pl.unit; S.scalePct = clamp(+pl.scalePct || 100, 1, 10000); S.rot = pl.rot.slice(); S.seamChosen = !!pl.seamChosen;  if (Array.isArray(pl.copies) && pl.copies.length === 2) S.copies = pl.copies.map((v) => clamp(Math.round(+v) || 1, 1, 8)); }
   S.view.explode = 0; $('explode').value = 0; viewer.setExplode(0);
   viewer.hidden.clear();
   viewer.setResult(null);
@@ -213,11 +221,23 @@ function onModelLoaded(st, name, pl) {
   haptic('success');
   if (restore) applyPlacement(); else autoSeam(true).then(() => scheduleGenerate(0));
 }
+/** Shrinkage of the casting material: the cavity is made larger so that the dried piece has the model's size. */
+function shrinkFactor() { return 1 / (1 - clamp(S.shrink, 0, 30) / 100); }
+function placeArgs() {
+  return { matrix: S.rot, scale: UNITS[S.unit] * S.scalePct / 100 * shrinkFactor(), copies: S.copies.slice(), gap: S.copyGap };
+}
+/** Rotation about one axis by any angle (row-major 3x3). */
+function rotAbout(axis, deg) {
+  const a = deg * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
+  if (axis === 'x') return [1, 0, 0, 0, c, -n, 0, n, c];
+  if (axis === 'y') return [c, 0, n, 0, 1, 0, -n, 0, c];
+  return [c, -n, 0, n, c, 0, 0, 0, 1];
+}
 async function applyPlacement() {
   if (!S.model) return;
   begin(t('computing'));
   try {
-    const st = await call('place', { matrix: S.rot, scale: UNITS[S.unit] * S.scalePct / 100 });
+    const st = await call('place', placeArgs());
     S.model = st; S.needFit = true;
     viewer.setResult(null);
     viewer.setModel(st.mesh);
@@ -240,7 +260,8 @@ async function autoSeam(silent) {
   try {
     const r = await call('suggestSeam', {});
     let best = r.best;
-    if (S.params.type === 'shell') best = (r.options.find((o) => o.axis !== 'z') || { axis: 'x' }).axis;
+    const upright = S.params.type === 'shell' || (S.params.type === 'block2' && S.params.make === 'direct' && (S.params.parts > 2 || S.params.core));
+    if (upright && best === 'z') best = (r.options.find((o) => o.axis !== 'z') || { axis: 'x' }).axis;
     const opt = r.options.find((o) => o.axis === best);
     S.params.splitAxis = best;
     S.params.splitPos = opt ? opt.splitPos : 0;
@@ -267,7 +288,7 @@ async function runGenerate() {
     S.result = r; S.genError = null;
     viewer.setResult(r);
     viewer.setUndercut(r.undercut ? r.undercut.flags : null, S.view.undercut);
-    viewer.showSeam(r.seam, S.tab === 'mold');
+    viewer.showSeam(r.seam, S.tab === 'mold', r.seam2);
     if (S.needFit) { relayout(); viewer.fit(); S.needFit = false; }
   } catch (err) {
     S.result = null; S.genError = err;
@@ -293,8 +314,8 @@ function partName(p, all) {
   return t('part_' + p.role, { id }).trim();
 }
 function fileLabel(p) {
-  const base = { half: 'half', box: 'casting_box', open: 'mold', jacket: 'jacket', base_master: 'base_with_master', base: 'base', master: 'master' }[p.role] || 'part';
-  return ['half', 'box', 'jacket'].includes(p.role) ? `${base}_${p.id}` : base;
+  const base = { half: 'half', box: 'casting_box', open: 'mold', jacket: 'jacket', base_master: 'base_with_master', base: 'base', master: 'master', segment: 'part', clamp: 'clamp', core: 'core' }[p.role] || 'part';
+  return ['half', 'box', 'jacket', 'segment', 'clamp', 'core'].includes(p.role) ? `${base}_${p.id}` : base;
 }
 function materialName() { return S.params.make === 'plaster' && S.params.type !== 'shell' ? t('mat_plaster') : t('mat_silicone'); }
 function isCast() { return S.params.type === 'shell' || S.params.make !== 'direct'; }
@@ -363,7 +384,7 @@ function renderTabs() {
   for (const id of ['model', 'mold', 'details', 'export']) {
     tabs.append(h('button', { type: 'button', role: 'tab', class: S.tab === id ? 'on' : '', 'data-tab': id, onclick: () => {
       S.tab = id; $('app').classList.remove('collapsed'); renderTabs(); renderPanel(); relayout();
-      viewer.showSeam(S.result ? S.result.seam : null, id === 'mold');
+      viewer.showSeam(S.result ? S.result.seam : null, id === 'mold', S.result ? S.result.seam2 : null);
     } }, t('tab_' + id)));
   }
 }
@@ -380,7 +401,14 @@ function modelPanel() {
   const longest = Math.max(...m.size);
   const scaleBox = numBox(+S.scalePct.toFixed(1), '%', (v) => { S.scalePct = v; applyPlacement(); }, { min: 1, max: 10000 });
   const longBox = numBox(+longest.toFixed(1), 'mm', (v) => { S.scalePct = S.scalePct * v / longest; applyPlacement(); }, { min: 1, max: 2000 });
-  const rot = (axis) => h('button', { class: 'btn', type: 'button', 'data-rot': axis, onclick: () => { S.rot = mul3(ROT90[axis], S.rot); haptic('tick'); applyPlacement(); } }, axis.toUpperCase() + ' 90°');
+  const turn = (axis, deg) => { S.rot = mul3(deg === 90 ? ROT90[axis] : rotAbout(axis, deg), S.rot); haptic('tick'); applyPlacement(); };
+  const rot = (axis) => h('button', { class: 'btn', type: 'button', 'data-rot': axis, onclick: () => turn(axis, S.rotStep) }, axis.toUpperCase() + ' ' + num(S.rotStep, 1) + '°');
+  const stepBox = numBox(S.rotStep, '°', (v) => { S.rotStep = v; renderPanel(); }, { min: -180, max: 180 });
+  const copyBox = (i) => numBox(S.copies[i], '', (v) => { S.copies[i] = Math.round(v); S.seamChosen = false; persist(); applyPlacement(); }, { min: 1, max: 8 });
+  const gapBox = numBox(S.copyGap, 'mm', (v) => { S.copyGap = v; persist(); applyPlacement(); }, { min: 1, max: 100 });
+  const shrinkBox = numBox(S.shrink, '%', (v) => { S.shrink = v; persist(); applyPlacement(); }, { min: 0, max: 30 });
+  const shrinkSeg = seg([{ v: 0, label: t('shrink_none') }, { v: 13, label: t('shrink_slip') }, { v: 12, label: t('shrink_porcelain') }], [0, 12, 13].includes(S.shrink) ? S.shrink : -1,
+    (v) => { S.shrink = v; persist(); applyPlacement(); });
   return [
     group(null, kv),
     info.repair === 'rebuilt' ? h('div', { class: 'warn' }, t('state_rebuilt_note', { res: num(info.repairResolution, 2) })) : null,
@@ -390,11 +418,19 @@ function modelPanel() {
       h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('scale')), scaleBox),
       h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('longest')), longBox)),
     group(t('rotate'),
+      h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('rot_step')), stepBox),
       h('div', { class: 'btnrow' }, rot('x'), rot('y'), rot('z')),
       h('div', { class: 'btnrow', style: 'margin-top:8px' },
         h('button', { class: 'btn', type: 'button', id: 'btn-layflat', onclick: layFlat }, t('lay_flat')),
-        h('button', { class: 'btn ghost', type: 'button', onclick: () => { S.rot = I3.slice(); S.scalePct = 100; S.unit = 'mm'; S.seamChosen = false; applyPlacement(); } }, t('reset'))),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => { S.rot = I3.slice(); S.scalePct = 100; S.unit = 'mm'; S.copies = [1, 1]; S.shrink = 0; S.seamChosen = false; persist(); applyPlacement(); } }, t('reset'))),
       h('p', { class: 'hint' }, t('rot_hint'))),
+    group(t('copies'),
+      h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('copies_grid')), h('span', { class: 'dims' }, copyBox(0), h('span', { class: 'val' }, '×'), copyBox(1))),
+      S.copies[0] * S.copies[1] > 1 ? h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('copies_gap')), gapBox) : null,
+      h('p', { class: 'hint' }, t('copies_hint'))),
+    group(t('shrink'), shrinkSeg,
+      h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'lbl' }, t('shrink_pct')), shrinkBox),
+      h('p', { class: 'hint' }, S.shrink > 0 ? t('shrink_on', { pct: num((shrinkFactor() - 1) * 100, 1) }) : t('shrink_hint'))),
   ];
 }
 
@@ -417,12 +453,39 @@ function moldPanel() {
   }
   const wallLabel = P.type === 'shell' || P.make === 'silicone' ? t('wall_silicone') : P.make === 'plaster' ? t('wall_plaster') : t('wall');
   out.push(group(null, field(wallLabel, 'wall', 2, 40, 0.5, 'mm', { hardMax: 80 })));
+  const multi = P.type === 'block2' && P.make === 'direct' && P.parts > 2;
+  if (P.type === 'block2' && P.make === 'direct') {
+    out.push(group(t('parts_n'),
+      seg([2, 3, 4].map((v) => ({ v, label: String(v) })), [3, 4].includes(P.parts) ? P.parts : 2, (v) => {
+        P.parts = v; S.needFit = true;
+        if (v > 2 && P.splitAxis === 'z') P.splitAxis = 'x';
+        renderPanel(); scheduleGenerate(0);
+      }),
+      multi ? field(t('seam2_pos'), 'split2Pos', -100, 100, 1, '%', { get: () => Math.round((P.split2Pos || 0) * 100), set: (v) => { P.split2Pos = v / 100; } }) : null,
+      h('p', { class: 'hint' }, t(multi ? 'parts_hint_multi' : 'parts_hint'))));
+    if (!multi) {
+      out.push(group(t('core'),
+        toggleRow(t('core_on'), !!P.core, (v) => {
+          P.core = v; S.needFit = true;
+          if (v && P.splitAxis === 'z') P.splitAxis = 'x';
+          renderPanel(); scheduleGenerate(0);
+        }),
+        h('p', { class: 'hint' }, t('core_hint'))));
+    }
+  }
   if (P.type !== 'open1') {
-    const axes = P.type === 'shell' ? ['x', 'y'] : ['x', 'y', 'z'];
+    const cored = P.type === 'block2' && P.make === 'direct' && P.core && !multi;
+    const axes = P.type === 'shell' || multi || cored ? ['x', 'y'] : ['x', 'y', 'z'];
     const axisSeg = seg(axes.map((v) => ({ v, label: t('seam_' + v) })), P.splitAxis, (v) => { P.splitAxis = v; S.seamChosen = true; scheduleGenerate(0); });
     out.push(group(t('seam'),
       h('div', { class: 'row', style: 'gap:8px' }, axisSeg, h('button', { class: 'btn', type: 'button', id: 'btn-autoseam', onclick: () => autoSeam(false) }, t('seam_auto'))),
       field(t('seam_pos'), 'splitPos', -100, 100, 1, '%', { get: () => Math.round(P.splitPos * 100), set: (v) => { P.splitPos = v / 100; S.seamChosen = true; } })));
+  }
+  if (P.type !== 'shell' && P.make !== 'silicone' && !multi) {
+    out.push(group(t('fill'),
+      toggleRow(t('fill_on'), P.fill, (v) => { P.fill = v; renderPanel(); scheduleGenerate(0); }),
+      P.fill ? field(t('cavity_draft'), 'cavityDraft', 0, 10, 0.5, '°') : null,
+      h('p', { class: 'hint' }, t('fill_hint'))));
   }
   out.push(h('div', { id: 'live-uc' }), h('div', { id: 'live-warn' }), h('div', { id: 'live-help' }));
   return out;
@@ -432,6 +495,10 @@ function detailsPanel() {
   const P = S.params;
   const out = [];
   const cast = isCast();
+  const wickGroup = () => group(t('wick'),
+    toggleRow(t('wick_on'), !!P.wick, (v) => { P.wick = v; renderPanel(); scheduleGenerate(0); }),
+    P.wick ? field(t('wick_d'), 'wickD', 1, 5, 0.1, 'mm') : null,
+    h('p', { class: 'hint' }, t(P.type === 'open1' ? 'wick_hint_open' : 'wick_hint')));
   if (P.type === 'block2') {
     out.push(group(t('keys'),
       seg(['sphere', 'cone', 'pin', 'none'].map((v) => ({ v, label: t('key_' + v) })), P.keyType, (v) => { P.keyType = v; scheduleGenerate(0); }),
@@ -450,6 +517,11 @@ function detailsPanel() {
       out.push(group(t('bolts'), toggleRow(t('bolts'), P.bolts, (v) => { P.bolts = v; renderPanel(); scheduleGenerate(0); }),
         P.bolts ? field(t('bolt_d'), 'boltD', 2, 8.5, 0.1, 'mm') : null));
     }
+    if (P.make !== 'silicone') {
+      out.push(group(t('closure'), toggleRow(t('bands'), P.bands !== false, (v) => { P.bands = v; scheduleGenerate(0); }),
+        h('p', { class: 'hint' }, t('bands_hint'))));
+    }
+    out.push(wickGroup());
   }
   if (P.type === 'shell') {
     out.push(group(t('jacket'),
@@ -457,6 +529,10 @@ function detailsPanel() {
       field(t('base_thick'), 'baseThick', 1.6, 10, 0.2, 'mm'),
       field(t('clearance'), 'clearance', 0, 1, 0.05, 'mm'),
       h('div', { class: 'row' }, h('span', { class: 'lbl' }, t('keys')), seg([{ v: 'sphere', label: t('key_sphere') }, { v: 'none', label: t('key_none') }], P.keyType === 'none' ? 'none' : 'sphere', (v) => { P.keyType = v; scheduleGenerate(0); }, false))));
+    out.push(group(t('closure'),
+      toggleRow(t('bands'), P.bands !== false, (v) => { P.bands = v; scheduleGenerate(0); }),
+      toggleRow(t('clamps'), !!P.clamps, (v) => { P.clamps = v; S.needFit = true; scheduleGenerate(0); }),
+      h('p', { class: 'hint' }, t('closure_hint'))));
     out.push(group(t('master'),
       seg([{ v: true, label: t('master_fused') }, { v: false, label: t('master_separate') }], P.masterFused, (v) => { P.masterFused = v; S.needFit = true; scheduleGenerate(0); }),
       h('div', { style: 'height:10px' }),
@@ -470,7 +546,7 @@ function detailsPanel() {
     out.push(group(t('tool'), field(t('tool_wall'), 'toolWall', 1.2, 6, 0.2, 'mm'), field(t('tool_floor'), 'toolFloor', 1.2, 6, 0.2, 'mm'),
       P.make === 'plaster' ? field(t('draft'), 'draft', 0, 10, 0.5, '°') : null));
   }
-  if (!out.length) out.push(h('p', { class: 'hint' }, t('help_open1_direct')));
+  if (P.type === 'open1') out.push(wickGroup());
   return out;
 }
 
@@ -480,6 +556,7 @@ function exportPanel() {
   const buttons = h('div', { class: 'btnrow', style: 'margin-top:14px' },
     h('button', { class: 'btn primary big', id: 'btn-save', type: 'button', onclick: () => doExport('save') }, t('save')),
     isNative || navigator.share ? h('button', { class: 'btn big', id: 'btn-share', type: 'button', onclick: () => doExport('share') }, t('share')) : null);
+  const savedNote = h('div', { id: 'saved-note', class: 'saved-note', hidden: !S.savedAs }, S.savedAs ? '✓ ' + t('saved') + ': ' + S.savedAs : '');
   return [
     h('div', { id: 'live-warn' }),
     group(t('volumes'), h('div', { id: 'live-stats' }),
@@ -490,7 +567,7 @@ function exportPanel() {
     group(t('parts'), h('div', { id: 'live-parts' })),
     group(t('printer'), h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'X × Y × Z'), h('span', { class: 'dims' }, bedBox(0), bedBox(1), bedBox(2), h('span', { class: 'val' }, 'mm')))),
     group(t('format'), fmt, h('div', { style: 'height:6px' }), toggleRow(t('print_orient'), S.exp.printOrient, (v) => { S.exp.printOrient = v; persist(); })),
-    buttons,
+    buttons, savedNote,
   ];
 }
 
@@ -516,7 +593,7 @@ function warningNodes() {
   for (const w of r.warnings) {
     const key = 'w_' + w.code;
     const vars = { ...w, d: w.d !== undefined ? num(w.d, 0) : undefined };
-    out.push(h('div', { class: 'warn' + (['neck_added', 'cores_reassigned', 'rigid_sprue', 'sprue_moved'].includes(w.code) ? ' info' : '') }, t(key, vars)));
+    out.push(h('div', { class: 'warn' + (['neck_added', 'cores_reassigned', 'rigid_sprue', 'sprue_moved', 'undercut_filled', 'seam2_moved'].includes(w.code) ? ' info' : '') }, t(key, vars)));
   }
   const all = [...r.parts, ...r.bodies];
   for (const p of r.parts) {
@@ -552,7 +629,8 @@ function updateLive() {
   const help = $('live-help');
   if (help) {
     const key = P.type === 'shell' ? 'help_shell' : `help_${P.type}_${isCast() ? 'cast' : 'direct'}`;
-    help.replaceChildren(h('div', { class: 'help' }, t(key, { mat: materialName() })));
+    help.replaceChildren(h('div', { class: 'help' }, t(key, { mat: materialName() }), ' ',
+      h('button', { class: 'link', type: 'button', id: 'btn-guide', onclick: openGuide }, t('guide_open'))));
   }
   const stats = $('live-stats');
   if (stats) {
@@ -561,6 +639,7 @@ function updateLive() {
       const kv = h('dl', { class: 'kv' });
       const add = (k, v) => kv.append(h('dt', null, k), h('dd', null, v));
       add(t('cast_volume'), num(r.stats.modelVolume / 1000, 1) + ' ml');
+      if (r.band) add(t('band_need'), t('band_need_v', { n: r.band.n, loop: num(r.band.loop, 0), a: num(r.band.loop / 3, 0), b: num(r.band.loop / 2.4, 0) }));
       if (r.bodies.length) {
         const ml = r.stats.castVolume / 1000;
         const dkey = P.make === 'plaster' && P.type !== 'shell' ? 'plaster' : 'silicone';
@@ -654,7 +733,7 @@ function renderWelcome() {
     h('button', { class: 'btn primary big', id: 'welcome-open', type: 'button', onclick: pickFile }, t('open'), h('span', { style: 'font-weight:500;opacity:.75' }, '· ' + t('open_hint'))),
     S.last ? h('button', { class: 'btn big recent', id: 'welcome-recent', type: 'button', onclick: () => loadBlob(S.last.blob, S.last.name, { restored: true }) },
       h('span', null, t('recent')), h('b', null, S.last.name)) : null,
-    h('div', { class: 'demo-row' }, ...['pawn', 'heart', 'gem'].map((k) => h('button', { class: 'btn', type: 'button', 'data-demo': k, onclick: () => loadDemo(k) }, t('demo_' + k)))),
+    h('div', { class: 'demo-row' }, ...DEMOS.map((k) => h('button', { class: 'btn', type: 'button', 'data-demo': k, onclick: () => loadDemo(k) }, t('demo_' + k)))),
     h('p', { class: 'note' }, t('welcome_note'))));
 }
 
@@ -684,7 +763,13 @@ async function doExport(action) {
     if (res.ok) {
       haptic('success');
       // Sharing only hands the file over; whether the other app stored it is not known here.
-      if (!(action === 'share' && isNative)) toast(t('saved') + ': ' + (isNative && res.message ? res.message : ex.fileName), 'good');
+      if (!(action === 'share' && isNative)) {
+        const name = isNative && res.message ? res.message : ex.fileName;
+        toast(t('saved') + ': ' + name, 'good');
+        S.savedAs = name;
+        const note = $('saved-note');
+        if (note) { note.textContent = '✓ ' + t('saved') + ': ' + name; note.hidden = false; }
+      }
     } else if (res.message !== 'cancelled') {
       toast(t('save_failed') + (res.message === 'storage' ? ': ' + t('err_storage') : res.message ? ': ' + res.message : ''), 'err', 6000);
     }
@@ -697,13 +782,32 @@ function openMenu() {
   const m = $('menu');
   m.replaceChildren(
     h('h4', null, t('demo')),
-    ...['pawn', 'heart', 'gem'].map((k) => h('button', { type: 'button', onclick: () => { closeMenu(); loadDemo(k); } }, t('demo_' + k))),
+    ...DEMOS.map((k) => h('button', { type: 'button', onclick: () => { closeMenu(); loadDemo(k); } }, t('demo_' + k))),
     h('h4', null, t('language')),
     h('button', { type: 'button', class: getLang() === 'de' ? 'on' : '', onclick: () => { setLang('de'); closeMenu(); renderAll(); } }, 'Deutsch'),
     h('button', { type: 'button', class: getLang() === 'en' ? 'on' : '', onclick: () => { setLang('en'); closeMenu(); renderAll(); } }, 'English'),
     h('h4', null, ''),
+    h('button', { type: 'button', id: 'menu-guide', onclick: () => { closeMenu(); openGuide(); } }, t('guide')),
     h('button', { type: 'button', onclick: () => { closeMenu(); openAbout(); } }, t('about')));
   m.hidden = false;
+}
+function openGuide() {
+  const P = S.params;
+  const g = guide(getLang(), { type: P.type, cast: isCast(), mat: materialName(), wick: P.wick && P.type !== 'shell', copies: S.copies[0] * S.copies[1], core: !!(S.result && S.result.parts.some((p) => p.role === 'core')) });
+  const d = $('dialog');
+  const pairs = (list) => h('dl', { class: 'guide-dl' }, ...list.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  d.replaceChildren(h('div', { class: 'card guide' },
+    h('h2', null, g.title + ' · ' + t('type_' + P.type)),
+    h('div', { class: 'guide-body' },
+      h('h3', null, g.labels.steps),
+      h('ol', null, ...g.steps.map((x) => h('li', null, x))),
+      ...g.notes.map((x) => h('p', { class: 'guide-note' }, x)),
+      h('h3', null, g.labels.print),
+      h('ul', null, ...g.printTips.map((x) => h('li', null, x))),
+      h('h3', null, g.labels.materials), pairs(g.materials),
+      h('h3', null, g.labels.trouble), pairs(g.trouble)),
+    h('button', { class: 'btn primary big', type: 'button', onclick: () => { d.hidden = true; } }, t('close'))));
+  d.hidden = false;
 }
 function openAbout() {
   const info = appInfo();
@@ -735,7 +839,22 @@ $('file').addEventListener('change', async () => {
 $('explode').addEventListener('input', () => { S.view.explode = $('explode').value / 100; viewer.setExplode(S.view.explode); viewer.fit(); });
 $('btn-section').addEventListener('click', () => { S.view.section = !S.view.section; viewer.setSection(S.view.section); $('btn-section').classList.toggle('on', S.view.section); });
 $('btn-fit').addEventListener('click', () => viewer.fit());
-$('sheet-handle').addEventListener('click', () => { $('app').classList.toggle('collapsed'); setTimeout(relayout, 240); relayout(); });
+{
+  // Tap toggles the panel; a swipe on the handle pulls it down or up.
+  const handle = $('sheet-handle');
+  let y0 = null, swiped = false;
+  const set = (collapsed) => { $('app').classList.toggle('collapsed', collapsed); setTimeout(relayout, 240); relayout(); };
+  handle.addEventListener('pointerdown', (e) => { y0 = e.clientY; swiped = false; try { handle.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ } });
+  handle.addEventListener('pointermove', (e) => {
+    if (y0 === null || swiped) return;
+    const dy = e.clientY - y0;
+    if (Math.abs(dy) > 18) { swiped = true; set(dy > 0); }
+  });
+  const done = () => { y0 = null; };
+  handle.addEventListener('pointerup', done);
+  handle.addEventListener('pointercancel', done);
+  handle.addEventListener('click', () => { if (swiped) { swiped = false; return; } set(!$('app').classList.contains('collapsed')); });
+}
 $('sheet').addEventListener('transitionend', relayout);
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); });
@@ -752,9 +871,12 @@ onNativeImport(async (imp) => {
     loadBlob(await res.blob(), imp.name || 'model.stl');
   } catch (err) { toastError({ code: 'internal', message: String(err) }); }
 });
+let backAt = 0;
 setBackHandler(() => {
   if (!$('dialog').hidden) { $('dialog').hidden = true; return true; }
   if (!$('menu').hidden) { closeMenu(); return true; }
+  // With a model open, the first press only warns: leaving closes the session.
+  if (S.model && Date.now() - backAt > 2600) { backAt = Date.now(); toast(t('back_again'), '', 2400); return true; }
   return false;
 });
 
@@ -769,4 +891,4 @@ call('init', {}).then(() => {
 }, (err) => { toastError(err); if (window.__bootFailed) window.__bootFailed(); });
 
 // Test hook (used by the automated end-to-end tests).
-window.__mold = { S, viewer, call, loadBuffer, loadBlob, loadDemo, runGenerate, applyPlacement, version: APP_VERSION };
+window.__mold = { S, viewer, call, openGuide, loadBuffer, loadBlob, loadDemo, runGenerate, applyPlacement, version: APP_VERSION };

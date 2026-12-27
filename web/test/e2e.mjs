@@ -113,6 +113,84 @@ try {
   assert.notEqual(ax, 'z');
   step('seam: manual z reports undercut, auto picks ' + ax);
 
+  // --- printed mold in four parts: second seam, bevelled keys, every part its own colour
+  const regen = async (fn) => { await page.evaluate(() => { window.__mold.S.result = null; }); await fn(); await waitResult(); };
+  const toggle = (label) => page.evaluate((l) => { document.querySelector(`input[aria-label="${l}"]`).click(); }, label);
+  await regen(() => page.tap('.seg button[data-v="direct"]'));
+  await regen(() => page.tap('.seg button[data-v="4"]'));
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), seam2: window.__mold.S.result.seam2, band: window.__mold.S.result.band }));
+  assert.deepEqual(info.parts, ['segmentA', 'segmentB', 'segmentC', 'segmentD']);
+  assert.ok(info.seam2 && info.band && info.band.n >= 1);
+  assert.equal(await page.locator('.seg button[data-v="z"]').count(), 0, 'no horizontal seam with four parts');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 60; e.dispatchEvent(new Event('input')); });
+  await shot('09b-four-parts');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 0; e.dispatchEvent(new Event('input')); });
+  await page.tap('#tabs [data-tab="export"]');
+  assert.match(await page.textContent('#live-stats'), /Gummibänder/);
+  assert.equal(await page.locator('#live-parts .part').count(), 4);
+  await page.tap('#tabs [data-tab="mold"]');
+  await regen(() => page.tap('.seg button[data-v="2"]'));
+  step('four-part printed mold: ' + info.parts.join(', '));
+
+  // --- rigid mold with undercuts: filling them makes it release
+  await regen(() => page.tap('.seg button[data-v="z"]'));
+  assert.ok(await page.evaluate(() => window.__mold.S.result.undercut.fraction) > 0.2);
+  await regen(() => toggle('Hinterschnitte auffüllen'));
+  info = await page.evaluate(() => ({ uc: window.__mold.S.result.undercut.fraction, w: window.__mold.S.result.warnings.map((w) => w.code) }));
+  assert.equal(info.uc, 0);
+  assert.ok(info.w.includes('undercut_filled') && !info.w.includes('undercut'));
+  await shot('09c-undercuts-filled');
+  await regen(() => toggle('Hinterschnitte auffüllen'));
+  step('fill undercuts: rigid mold releases');
+
+  // --- candle wick and the guide
+  await page.tap('#tabs [data-tab="details"]');
+  const v0 = await page.evaluate(() => window.__mold.S.result.parts.reduce((a, p) => a + p.volume, 0));
+  await regen(() => toggle('Kanal für den Docht'));
+  const v1 = await page.evaluate(() => window.__mold.S.result.parts.reduce((a, p) => a + p.volume, 0));
+  assert.ok(v1 < v0 && v0 - v1 < 200, `wick channel takes a little material (${(v0 - v1).toFixed(1)} mm3)`);
+  await regen(() => toggle('Kanal für den Docht'));
+  await page.tap('#tabs [data-tab="mold"]');
+  await page.tap('#btn-guide');
+  await page.waitForSelector('#dialog .card.guide');
+  assert.ok(await page.locator('#dialog .guide-body ol li').count() >= 5);
+  assert.match(await page.textContent('#dialog .guide-body'), /Luftblasen/);
+  await shot('09d-guide');
+  await page.tap('#dialog .btn.primary');
+  step('wick channel, guide');
+
+  // --- shell mold with printed clamps
+  await regen(() => page.tap('.tcard[data-type="shell"]'));
+  await page.tap('#tabs [data-tab="details"]');
+  await regen(() => toggle('Gedruckte Klammern'));
+  info = await page.evaluate(() => window.__mold.S.result.parts.map((p) => p.role + p.id));
+  assert.ok(info.includes('clampK1'), 'clamps are printed parts: ' + info);
+  await page.tap('#seg-mode button[data-v="print"]');
+  await shot('09e-shell-clamps-print');
+  await page.tap('#seg-mode button[data-v="assembly"]');
+  await regen(() => toggle('Gedruckte Klammern'));
+  step('shell mold with clamps: ' + info.join(', '));
+
+  // --- several copies and shrinkage
+  await page.tap('#tabs [data-tab="mold"]');
+  await regen(() => page.tap('.tcard[data-type="open1"]'));
+  await page.tap('#tabs [data-tab="model"]');
+  const one = await page.evaluate(() => ({ size: window.__mold.S.model.size, vol: window.__mold.S.model.volume }));
+  await regen(() => page.evaluate(() => { window.__mold.S.copies = [3, 2]; window.__mold.applyPlacement(); }));
+  info = await page.evaluate(() => ({ bodies: window.__mold.S.model.bodies, vol: window.__mold.S.model.volume }));
+  assert.equal(info.bodies, 6);
+  assert.ok(Math.abs(info.vol - 6 * one.vol) < one.vol * 1e-3);
+  await shot('09f-six-copies');
+  await regen(() => page.evaluate(() => { window.__mold.S.copies = [1, 1]; window.__mold.applyPlacement(); }));
+  await regen(() => page.tap('.seg button[data-v="13"]'));
+  const grown = await page.evaluate(() => window.__mold.S.model.size);
+  assert.ok(Math.abs(grown[2] / one.size[2] - 1 / 0.87) < 1e-3, 'cavity is built larger for 13 % shrinkage: ' + grown[2] / one.size[2]);
+  assert.match(await page.textContent('#panel'), /14[.,]9 % größer/);
+  await regen(() => page.tap('.seg button[data-v="0"]'));
+  await page.tap('#tabs [data-tab="mold"]');
+  await regen(() => page.tap('.tcard[data-type="block2"]'));
+  step('copies and shrinkage');
+
   // --- details tab
   await page.tap('#tabs [data-tab="details"]');
   await shot('10-tab-details');
@@ -253,6 +331,22 @@ try {
   await p3.waitForTimeout(400);
   await p3.screenshot({ path: path.join(shots, '14-wide.png') });
   step('wide layout');
+
+  // --- the examples for vessels and candles come with their own settings
+  await page.evaluate(() => { window.__mold.S.result = null; window.__mold.loadDemo('pot'); });
+  await page.waitForFunction(() => window.__mold.S.fileName === 'Pflanztopf' && window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), uc: window.__mold.S.result.undercut.fraction, axis: window.__mold.S.params.splitAxis }));
+  assert.deepEqual(info.parts, ['halfA', 'halfB', 'coreC']);
+  assert.ok(info.uc < 0.01 && info.axis !== 'z');
+  await page.evaluate(() => { const e = document.getElementById('explode'); e.value = 70; e.dispatchEvent(new Event('input')); });
+  await shot('14b-planter-core');
+  await page.evaluate(() => { window.__mold.S.result = null; window.__mold.loadDemo('candle'); });
+  await page.waitForFunction(() => window.__mold.S.fileName === 'Kerze' && window.__mold.S.result && document.getElementById('status').hidden, null, { timeout: 120000 });
+  info = await page.evaluate(() => ({ parts: window.__mold.S.result.parts.map((p) => p.role + p.id), wick: window.__mold.S.params.wick, core: window.__mold.S.params.core }));
+  assert.deepEqual(info.parts, ['boxA', 'boxB']);
+  assert.ok(info.wick && !info.core);
+  await shot('14c-candle');
+  step('examples: planter with core, candle with wick');
 
   // --- a WebView that cannot start the engine gets an explanation, not a blank screen
   const old = await browser.newContext({ viewport: { width: 412, height: 880 }, locale: 'de-CH' });
