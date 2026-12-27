@@ -16,7 +16,7 @@ Die fertige App liegt unter [`dist/3D-Mold-1.4.0.apk`](dist/3D-Mold-1.4.0.apk).
   Wahlweise als Gießkästen für Silikon- oder Gipshälften oder als direkt gedruckte Form
   (optional mit Schraubenlöchern).
 - **Form aus 2 bis 9 Teilen** – direkt gedruckt. Alle Nähte laufen durch den Einguss,
-  bei 6 und 8 Teilen stehen die Teile wie Tortenstücke darum. Jedes Teil zieht in seiner
+  ab 5 Teilen stehen die Teile wie Tortenstücke darum. Jedes Teil zieht in seiner
   eigenen Richtung nach außen ab; die Hinterschnitt-Analyse rechnet mit genau diesen
   Richtungen, die Passungen sind entsprechend abgeflacht.
 - **Form mit Kern** – für Vasen, Töpfe und Becher: zwei Formhälften plus ein gedruckter Kern,
